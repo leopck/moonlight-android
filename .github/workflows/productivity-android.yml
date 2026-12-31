@@ -72,6 +72,7 @@ jobs:
           api-level: 35
           arch: x86_64
           target: google_apis
+          profile: pixel_7
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot
           disable-animations: true
           script: scripts/e2e/run.sh apks/nonRoot/debug/app-nonRoot-debug.apk apks/androidTest/nonRoot/debug/app-nonRoot-debug-androidTest.apk

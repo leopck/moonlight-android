@@ -2,6 +2,7 @@
 """Uses the SecondDesk app through adb the way a person does: it reads the
 screen, taps buttons and types. The app has no test hooks."""
 
+import json
 import os
 import re
 import ssl
@@ -71,15 +72,24 @@ def open_app():
     adb("shell", "am", "start", "-W", "-n", PACKAGE + "/com.limelight.PcView")
 
 
-def approve(pin):
+def host_api(body=None):
     context = ssl.create_default_context()
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
     request = urllib.request.Request(
-        API, data=('{"pin":"%s","name":"e2e"}' % pin).encode(),
+        API, data=json.dumps(body).encode() if body else None,
         headers={"Content-Type": "application/json", "Authorization": "Basic " + os.environ["SUNSHINE_AUTH"]})
     with urllib.request.urlopen(request, context=context, timeout=60) as response:
-        print("host answered: " + response.read().decode())
+        return json.load(response)
+
+
+def approve(pin):
+    waiting = host_api()["pairings"]
+    if len(waiting) != 1:
+        raise RuntimeError("Expected one pairing request on the host, found %r" % waiting)
+    answer = host_api({"pin": pin, "name": "e2e", "pairing_id": waiting[0]["id"]})
+    if answer.get("status") is not True:
+        raise RuntimeError("The host refused the PIN: %r" % answer)
 
 
 def pair_and_stream():
