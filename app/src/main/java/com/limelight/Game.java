@@ -122,6 +122,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     private static final int THREE_FINGER_TAP_THRESHOLD = 300;
 
     private ControllerHandler controllerHandler;
+    private UsbDriverService.UsbDriverBinder usbDriverBinder;
     private KeyboardTranslator keyboardTranslator;
     private VirtualController virtualController;
 
@@ -197,11 +198,13 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             binder.setListener(controllerHandler);
             binder.setStateListener(Game.this);
             binder.start();
+            usbDriverBinder = binder;
             connectedToUsbDriverService = true;
         }
 
         @Override
         public void onServiceDisconnected(ComponentName componentName) {
+            usbDriverBinder = null;
             connectedToUsbDriverService = false;
         }
     };
@@ -2625,7 +2628,19 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         recoveryPendingSurface = false;
         conn.prepareForResume(restartDisplayName, restartFallbackIfMissing);
         MoonBridge.setClipboardListener(clipboardController);
+        decoderRenderer.prepareForRestart();
         decoderRenderer.setRenderTarget(streamView.getHolder());
+
+        // A stopped handler ignores all input. A new one also announces the
+        // controllers to the host again, which forgot them with the old connection.
+        controllerHandler.destroy();
+        controllerHandler = new ControllerHandler(this, conn, this, prefConfig);
+        if (virtualController != null) {
+            virtualController.setControllerHandler(controllerHandler);
+        }
+        if (usbDriverBinder != null) {
+            usbDriverBinder.setListener(controllerHandler);
+        }
         connecting = true;
         UiHelper.notifyStreamConnecting(Game.this);
         conn.start(new AndroidAudioRenderer(Game.this, prefConfig.enableAudioFx),

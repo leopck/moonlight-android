@@ -1185,6 +1185,40 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
         startChoreographerThread();
     }
 
+    /**
+     * Makes this renderer usable for another connection after stop(). Call it before the
+     * connection starts, on the thread that calls prepareForStop() when the surface goes
+     * away. A surface that disappears later then still stops the new connection.
+     */
+    public void prepareForRestart() {
+        stopping = false;
+        choreographerHandlerThread = null;
+        choreographerHandler = null;
+
+        // The buffers belonged to the released codec.
+        nextInputBuffer = null;
+        nextInputBufferIndex = -1;
+        outputBufferQueue.clear();
+
+        synchronized (codecRecoveryMonitor) {
+            codecRecoveryType.set(CR_RECOVERY_TYPE_NONE);
+            codecRecoveryThreadQuiescedFlags = 0;
+            codecRecoveryAttempts = 0;
+        }
+        initialException = null;
+
+        // Frame numbers and timestamps start again with every connection.
+        lastFrameNumber = 0;
+        lastTimestampUs = 0;
+        baseTimestampUs = 0;
+        lastRenderedFrameTimeNanos = 0;
+        submittedCsd = false;
+        savedSps = null;
+        synchronized (hdrMetadataLock) {
+            currentHdrMetadata = null;
+        }
+    }
+
     // !!! May be called even if setup()/start() fails !!!
     public void prepareForStop() {
         // Let the decoding code know to ignore codec exceptions now

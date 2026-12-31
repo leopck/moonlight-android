@@ -39,7 +39,7 @@ public class VirtualController {
 
     private static final boolean _PRINT_DEBUG_INFORMATION = false;
 
-    private final ControllerHandler controllerHandler;
+    private ControllerHandler controllerHandler;
     private final Context context;
     private final Handler handler;
 
@@ -58,6 +58,10 @@ public class VirtualController {
     private Button buttonConfigure = null;
 
     private List<VirtualControllerElement> elements = new ArrayList<>();
+
+    public void setControllerHandler(ControllerHandler controllerHandler) {
+        this.controllerHandler = controllerHandler;
+    }
 
     public VirtualController(final ControllerHandler controllerHandler, FrameLayout layout, final Context context) {
         this.controllerHandler = controllerHandler;
