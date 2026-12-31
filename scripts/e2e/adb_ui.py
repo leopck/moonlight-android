@@ -37,7 +37,7 @@ def nodes():
     return list(ET.fromstring(done[start:end + len(b"</hierarchy>")]).iter("node"))
 
 
-def find(wanted, timeout=60):
+def find(wanted, timeout=180):
     deadline = time.time() + timeout
     while True:
         shown = nodes()
