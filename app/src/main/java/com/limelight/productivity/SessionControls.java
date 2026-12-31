@@ -29,7 +29,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 public final class SessionControls {
     public interface Host {
-        void toggleKeyboard();
+        void toggleKeyboardAfterMenu();
         void pasteFromSessionMenu();
         void setTrackpadMode(boolean trackpad);
         boolean isTrackpadMode();
@@ -201,7 +201,7 @@ public final class SessionControls {
                             showMonitorPicker();
                         }
                         else if (action.equals(activity.getString(R.string.menu_keyboard))) {
-                            host.toggleKeyboard();
+                            host.toggleKeyboardAfterMenu();
                         }
                         else if (action.equals(activity.getString(R.string.menu_paste))) {
                             host.pasteFromSessionMenu();

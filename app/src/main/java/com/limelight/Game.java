@@ -667,6 +667,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         return uuid == null || uuid.isEmpty() ? host : uuid;
     }
 
+    // The session menu is still closing and has the focus.
+    private boolean keyboardWanted;
+
     private void installKeyboardBarListener() {
         final View decor = getWindow().getDecorView();
         viewTreeObserver = decor.getViewTreeObserver();
@@ -974,6 +977,23 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         if (hasFocus && clipboardController != null) {
             clipboardController.onFocusGained();
         }
+
+        if (hasFocus && keyboardWanted) {
+            keyboardWanted = false;
+            // Android hides the keyboard of a window that has just got the focus, so
+            // ask once that is over.
+            getWindow().getDecorView().post(new Runnable() {
+                @Override
+                public void run() {
+                    toggleKeyboard();
+                }
+            });
+        }
+    }
+
+    @Override
+    public void toggleKeyboardAfterMenu() {
+        keyboardWanted = true;
     }
 
     private boolean isRefreshRateEqualMatch(float refreshRate) {
