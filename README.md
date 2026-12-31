@@ -1,3 +1,17 @@
+# SecondDesk for Android
+
+SecondDesk is a version of Moonlight for working on your own Windows PC from a
+phone or tablet. It adds a monitor picker, shared copy and paste, a key bar with
+Ctrl, Alt, Win and F keys, and automatic reconnecting.
+
+**[Install it](docs/INSTALL-ANDROID.md)** | **[SecondDesk for Windows and the home server](https://github.com/leopck/SecondDesk)**
+
+It is not made or supported by the Moonlight project. Please report problems
+[here](https://github.com/leopck/SecondDesk/issues), not to them. The original
+README follows.
+
+---
+
 # Moonlight Android
 
 [![CI](https://github.com/moonlight-stream/moonlight-android/actions/workflows/ci.yml/badge.svg)](https://github.com/moonlight-stream/moonlight-android/actions/workflows/ci.yml)
