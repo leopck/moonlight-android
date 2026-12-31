@@ -163,6 +163,8 @@ public class AppGridAdapter extends GenericGridAdapter<AppView.AppObject> {
     @Override
     public void populateView(View parentView, ImageView imgView, ProgressBar prgView, TextView txtView, ImageView overlayView, AppView.AppObject obj) {
         // Let the cached asset loader handle it
+        // The name is hidden when there is a picture, so name the tile for screen readers.
+        parentView.setContentDescription(obj.app.getAppName());
         loader.populateImageView(obj.app, imgView, txtView);
 
         if (obj.isRunning) {
