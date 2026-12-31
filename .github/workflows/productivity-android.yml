@@ -11,6 +11,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    outputs:
+      variants: ${{ steps.apps.outputs.variants }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,11 +38,31 @@ jobs:
         run: python3 scripts/e2e/fake_host.py --self-test
       - name: Build, JVM tests and lint
         run: ./gradlew testNonRootDebugUnitTest lintNonRootDebug assembleNonRootDebug assembleNonRootDebugAndroidTest --no-daemon
+      # Builds from other people's forks have no key and skip the release app.
+      - id: apps
+        name: Build the signed release app
+        env:
+          KEYSTORE_BASE64: ${{ secrets.SECONDDESK_KEYSTORE_BASE64 }}
+          SECONDDESK_STORE_PASSWORD: ${{ secrets.SECONDDESK_STORE_PASSWORD }}
+          SECONDDESK_KEY_PASSWORD: ${{ secrets.SECONDDESK_STORE_PASSWORD }}
+          SECONDDESK_KEY_ALIAS: seconddesk
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo 'variants=["debug"]' >> "$GITHUB_OUTPUT"
+            exit
+          fi
+          export SECONDDESK_KEYSTORE="$RUNNER_TEMP/release.keystore"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$SECONDDESK_KEYSTORE"
+          ./gradlew assembleNonRootRelease --no-daemon
+          rm "$SECONDDESK_KEYSTORE"
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs \
+            app/build/outputs/apk/nonRoot/release/app-nonRoot-release.apk
+          echo 'variants=["debug","release"]' >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: seconddesk-apks
           path: |
-            app/build/outputs/apk/nonRoot/debug/*.apk
+            app/build/outputs/apk/nonRoot/*/*.apk
             app/build/outputs/apk/androidTest/nonRoot/debug/*.apk
       - uses: actions/upload-artifact@v4
         if: always()
@@ -51,6 +73,10 @@ jobs:
   emulator:
     needs: build
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON(needs.build.outputs.variants) }}
     env:
       GITHUB_TOKEN: ${{ github.token }}
     steps:
@@ -77,9 +103,9 @@ jobs:
           ram-size: 4096M
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot
           disable-animations: true
-          script: scripts/e2e/run.sh apks/nonRoot/debug/app-nonRoot-debug.apk apks/androidTest/nonRoot/debug/app-nonRoot-debug-androidTest.apk
+          script: scripts/e2e/run.sh ${{ matrix.variant }} apks/nonRoot/${{ matrix.variant }}/app-nonRoot-${{ matrix.variant }}.apk apks/androidTest/nonRoot/debug/app-nonRoot-debug-androidTest.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: seconddesk-e2e-evidence
+          name: seconddesk-e2e-evidence-${{ matrix.variant }}
           path: ${{ runner.temp }}/seconddesk-e2e/artifacts/

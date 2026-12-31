@@ -4,8 +4,11 @@
 # Needs KVM and a started emulator with root (google_apis image).
 set -euo pipefail
 
-APP_APK=${1:?app APK required}
-TEST_APK=${2:?instrumented test APK required}
+VARIANT=${1:?debug or release required}
+APP_APK=${2:?app APK required}
+TEST_APK=${3:?instrumented test APK required}
+export PACKAGE=io.github.leopck.seconddesk
+[[ $VARIANT == release ]] || PACKAGE+=.debug
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 E2E_DIR=${RUNNER_TEMP:-/tmp}/seconddesk-e2e
 export ARTIFACTS="$E2E_DIR/artifacts"
@@ -108,11 +111,13 @@ adb shell settings put secure show_ime_with_hard_keyboard 1
 adb shell wm size 720x1520
 adb shell wm density 280
 adb install -r -g "$APP_APK"
-adb install -r "$TEST_APK"
 adb logcat -c
-adb shell am instrument -w io.github.leopck.seconddesk.debug.test/androidx.test.runner.AndroidJUnitRunner \
-  | tee "$ARTIFACTS/instrumented.txt"
-grep -q '^OK (' "$ARTIFACTS/instrumented.txt" || { echo "FAILED: tests on the device"; exit 1; }
+if [[ $VARIANT == debug ]]; then
+  adb install -r "$TEST_APK"
+  adb shell am instrument -w "$PACKAGE.test/androidx.test.runner.AndroidJUnitRunner" \
+    | tee "$ARTIFACTS/instrumented.txt"
+  grep -q '^OK (' "$ARTIFACTS/instrumented.txt" || { echo "FAILED: tests on the device"; exit 1; }
+fi
 
 python3 "$SCRIPT_DIR/adb_ui.py"
 wait_for 60 "the app connected" connected_more_than 0

@@ -12,7 +12,7 @@ import time
 import urllib.request
 import xml.etree.ElementTree as ET
 
-PACKAGE = "io.github.leopck.seconddesk.debug"
+PACKAGE = os.environ["PACKAGE"]
 ARTIFACTS = os.environ.get("ARTIFACTS", ".")
 HOST = "10.0.2.2"  # The build machine, seen from the emulator.
 API = "https://127.0.0.1:47990/api/pin"
