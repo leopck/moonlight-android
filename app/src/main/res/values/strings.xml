@@ -94,7 +94,7 @@
     <string name="error_code_prefix">Error code:</string>
 
     <!-- General strings -->
-    <string name="ip_hint">Tailscale name, 100.x address, or PC address</string>
+    <string name="ip_hint">PC name or address</string>
     <string name="away_message">You seem to be away from home. Turn on Tailscale and try again</string>
     <string name="open_tailscale">Open Tailscale</string>
     <string name="title_away_help">Use away from home</string>
