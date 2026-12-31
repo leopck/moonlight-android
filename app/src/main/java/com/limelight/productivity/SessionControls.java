@@ -185,7 +185,9 @@ public final class SessionControls {
         }
         items.add(activity.getString(R.string.menu_keyboard));
         items.add(activity.getString(R.string.menu_paste));
-        items.add(activity.getString(R.string.menu_mouse));
+        final String mouse = activity.getString(host.isTrackpadMode() ?
+                R.string.menu_use_direct_touch : R.string.menu_use_trackpad);
+        items.add(mouse);
         items.add(activity.getString(R.string.menu_quality));
         items.add(activity.getString(R.string.menu_details));
         items.add(activity.getString(R.string.menu_disconnect));
@@ -204,7 +206,7 @@ public final class SessionControls {
                         else if (action.equals(activity.getString(R.string.menu_paste))) {
                             host.pasteFromSessionMenu();
                         }
-                        else if (action.equals(activity.getString(R.string.menu_mouse))) {
+                        else if (action.equals(mouse)) {
                             host.setTrackpadMode(!host.isTrackpadMode());
                         }
                         else if (action.equals(activity.getString(R.string.menu_quality))) {
@@ -282,6 +284,10 @@ public final class SessionControls {
 
     public void releaseModifiers() {
         keyBar.releaseModifiers();
+    }
+
+    public void onKeyTyped() {
+        keyBar.onKeyTyped();
     }
 
     public void close() {

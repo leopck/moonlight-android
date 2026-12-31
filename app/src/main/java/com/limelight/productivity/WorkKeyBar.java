@@ -2,6 +2,7 @@ package com.limelight.productivity;
 
 import android.app.Activity;
 import android.graphics.Color;
+import android.graphics.PorterDuff;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -90,9 +91,7 @@ public final class WorkKeyBar {
                 else {
                     send(key.code, KeyboardPacket.KEY_DOWN);
                     send(key.code, KeyboardPacket.KEY_UP);
-                    int released = modifiers.consumeOneShotModifiers();
-                    releaseModifierMask(released);
-                    updateModifierButtons();
+                    onKeyTyped();
                 }
             }
         });
@@ -100,13 +99,36 @@ public final class WorkKeyBar {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         if (key.modifier != 0) {
             modifierButtons.put(key.modifier, button);
+            button.setTag(key.label);
+        }
+    }
+
+    /**
+     * Call this after any other key was typed, also on the phone's own keyboard. A
+     * modifier that was tapped once is for one key only. If it stayed down, the next
+     * letters would become shortcuts on the PC.
+     */
+    public void onKeyTyped() {
+        int released = modifiers.consumeOneShotModifiers();
+        if (released != 0) {
+            releaseModifierMask(released);
+            updateModifierButtons();
         }
     }
 
     private void updateModifierButtons() {
         for (java.util.Map.Entry<Integer, Button> entry : modifierButtons.entrySet()) {
-            entry.getValue().setActivated(modifiers.isLocked(entry.getKey()));
-            entry.getValue().setSelected((modifiers.getMask() & entry.getKey()) != 0);
+            Button button = entry.getValue();
+            boolean down = (modifiers.getMask() & entry.getKey()) != 0;
+            boolean locked = modifiers.isLocked(entry.getKey());
+            if (down) {
+                button.getBackground().setColorFilter(0xFF2563EB, PorterDuff.Mode.SRC_IN);
+            }
+            else {
+                button.getBackground().clearColorFilter();
+            }
+            button.setText(locked ? button.getTag() + " \u2022" : (String) button.getTag());
+            button.setContentDescription(button.getTag() + (locked ? ", held" : down ? ", for the next key" : ""));
         }
     }
 

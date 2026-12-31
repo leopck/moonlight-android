@@ -1660,6 +1660,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 int unicodeChar = event.getUnicodeChar();
                 if ((unicodeChar & KeyCharacterMap.COMBINING_ACCENT) == 0 && (unicodeChar & KeyCharacterMap.COMBINING_ACCENT_MASK) != 0) {
                     conn.sendUtf8Text(""+(char)unicodeChar);
+                    sessionControls.onKeyTyped();
                     return true;
                 }
 
@@ -1745,6 +1746,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
             conn.sendKeyboardInput(translated, KeyboardPacket.KEY_UP, getModifierState(event),
                     keyboardTranslator.hasNormalizedMapping(event.getKeyCode(), event.getDeviceId()) ? 0 : MoonBridge.SS_KBE_FLAG_NON_NORMALIZED);
+            if (!KeyEvent.isModifierKey(event.getKeyCode())) {
+                sessionControls.onKeyTyped();
+            }
         }
 
         return true;

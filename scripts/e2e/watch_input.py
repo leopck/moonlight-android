@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prints key and button presses from all input devices of this machine.
+"""Prints key and button presses and releases from all input devices of this machine.
 
 Sunshine creates kernel input devices, which a virtual X display never sees.
 """
@@ -12,7 +12,7 @@ import time
 
 EVENT = struct.Struct("llHHi")
 EV_KEY, EV_ABS = 1, 3
-NAMES = {0x110: "BTN_LEFT", 0x111: "BTN_RIGHT", 30: "KEY_A"}
+NAMES = {0x110: "BTN_LEFT", 0x111: "BTN_RIGHT", 29: "KEY_LEFTCTRL", 30: "KEY_A", 48: "KEY_B"}
 
 opened = {}
 while True:
@@ -35,7 +35,7 @@ while True:
             continue
         for offset in range(0, len(data) - EVENT.size + 1, EVENT.size):
             _, _, kind, code, value = EVENT.unpack_from(data, offset)
-            if kind == EV_KEY and value == 1:
-                print("press " + NAMES.get(code, str(code)), flush=True)
+            if kind == EV_KEY and value in (0, 1):
+                print(("release ", "press ")[value] + NAMES.get(code, str(code)), flush=True)
             elif kind == EV_ABS:
                 print("abs %d %d" % (code, value), flush=True)

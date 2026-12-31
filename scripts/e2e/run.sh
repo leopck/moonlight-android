@@ -55,6 +55,10 @@ moving_picture() {
 connections() { grep -c 'CLIENT CONNECTED' "$SUNSHINE_LOG" || true; }
 connected_more_than() { (($(connections) > $1)); }
 pressed() { grep -q "press $1" "$INPUT_LOG"; }
+ctrl_was_for_one_key() {
+  [[ $(grep -E 'KEY_(LEFTCTRL|B)$' "$INPUT_LOG" | tr '\n' ',') == \
+    "press KEY_LEFTCTRL,press KEY_B,release KEY_B,release KEY_LEFTCTRL," ]]
+}
 
 echo "::group::Install the host"
 sudo apt-get update -q
@@ -99,6 +103,8 @@ adb wait-for-device
 adb shell settings put global hide_error_dialogs 1
 # Android's own "Viewing full screen" tip would take the first tap.
 adb shell settings put secure immersive_mode_confirmations confirmed
+# Show the on-screen keyboard although the emulator also has a hardware one.
+adb shell settings put secure show_ime_with_hard_keyboard 1
 adb shell wm size 720x1520
 adb shell wm density 280
 adb install -r -g "$APP_APK"
@@ -116,6 +122,14 @@ adb shell input tap 640 360
 wait_for 10 "a tap clicks on the host" pressed BTN_LEFT
 adb shell input keyevent KEYCODE_A
 wait_for 10 "a key arrives on the host" pressed KEY_A
+
+# Ctrl on our key bar, then a letter on the phone's keyboard: Ctrl+B, and nothing stays
+# held down on the host.
+python3 "$SCRIPT_DIR/adb_ui.py" key-bar
+wait_for 10 "Ctrl on the key bar arrives on the host" pressed KEY_LEFTCTRL
+adb shell input keyevent KEYCODE_B
+wait_for 10 "Ctrl is released after one letter" ctrl_was_for_one_key
+adb shell input keyevent KEYCODE_BACK
 
 # Lose the network for longer than the stream survives.
 BEFORE=$(connections)

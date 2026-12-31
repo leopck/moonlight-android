@@ -126,10 +126,25 @@ def pair_and_stream():
     tap(desktop)
 
 
+def use_key_bar():
+    step("open the session menu and the key bar")
+    tap(find(text("Session menu")))
+    keyboard = find(lambda node: node.get("text") == "Keyboard")
+    screenshot("06-session-menu")
+    tap(keyboard)
+    ctrl = find(lambda node: node.get("text", "").lower() == "ctrl")
+    screenshot("07-key-bar")
+    tap(ctrl)
+    time.sleep(1)
+    screenshot("08-ctrl")
+
+
 if __name__ == "__main__":
     try:
         if sys.argv[1:] == ["open"]:
             open_app()
+        elif sys.argv[1:] == ["key-bar"]:
+            use_key_bar()
         else:
             pair_and_stream()
     except Exception:

@@ -111,7 +111,8 @@
     <string name="menu_monitor">Monitor</string>
     <string name="menu_keyboard">Keyboard</string>
     <string name="menu_paste">Paste</string>
-    <string name="menu_mouse">Mouse</string>
+    <string name="menu_use_direct_touch">Mouse: switch to direct touch</string>
+    <string name="menu_use_trackpad">Mouse: switch to trackpad</string>
     <string name="menu_quality">Quality</string>
     <string name="menu_details">Show details</string>
     <string name="menu_disconnect">Disconnect</string>
