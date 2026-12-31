@@ -1,6 +1,7 @@
 package com.limelight.nvstream;
 
 import com.limelight.nvstream.http.ComputerDetails;
+import com.limelight.productivity.DisplayInfo;
 
 import java.security.cert.X509Certificate;
 
@@ -24,6 +25,12 @@ public class ConnectionContext {
 
     // This is the sessionUrl0 tag from /resume and /launch
     public String rtspSessionUrl;
+
+    // Empty pins the default monitor. Stock hosts ignore this query parameter.
+    public String displayName = "";
+    public DisplayInfo pinnedDisplay;
+    public boolean displayFallbackAllowed;
+    public boolean pairingLost;
     
     public int negotiatedWidth, negotiatedHeight;
     public boolean negotiatedHdr;

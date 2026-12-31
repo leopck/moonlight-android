@@ -60,6 +60,7 @@ import com.limelight.LimeLog;
 import com.limelight.nvstream.ConnectionContext;
 import com.limelight.nvstream.http.PairingManager.PairState;
 import com.limelight.nvstream.jni.MoonBridge;
+import com.limelight.productivity.ProductivityXml;
 
 import okhttp3.ConnectionPool;
 import okhttp3.Handshake;
@@ -1262,6 +1263,10 @@ public class NvHTTP {
         return new String(hexChars);
     }
     
+    public String getDisplayList() throws IOException {
+        return openHttpConnectionToString(httpClientLongConnectTimeout, getHttpsUrl(true), "displaylist");
+    }
+
     public boolean launchApp(ConnectionContext context, String verb, int appId, boolean enableHdr) throws IOException, XmlPullParserException {
         // Using an FPS value over 60 causes SOPS to default to 720p60,
         // so force it to 0 to ensure the correct resolution is set. We
@@ -1291,7 +1296,8 @@ public class NvHTTP {
                 .addQueryParameter("additionalStates", "1")
                 .addQueryParameter("sops", enableSops ? "1" : "0")
                 .addQueryParameter("rikey", bytesToHex(context.riKey.getEncoded()))
-                .addQueryParameter("rikeyid", Integer.toString(context.riKeyId));
+                .addQueryParameter("rikeyid", Integer.toString(context.riKeyId))
+                .addQueryParameter("display", context.displayName);
         if (enableHdr) {
             launchUrlBuilder
                     .addQueryParameter("hdrMode", "1")
@@ -1323,6 +1329,11 @@ public class NvHTTP {
                 (verb.equals("resume") && !getXmlString(xmlStr, "resume", true).equals("0")))) {
             // sessionUrl0 will be missing for older GFE versions
             context.rtspSessionUrl = getXmlString(xmlStr, "sessionUrl0", false);
+            context.pinnedDisplay = ProductivityXml.parsePinnedDisplay(xmlStr);
+            if (context.pinnedDisplay == null) {
+                context.connListener.displayTransientMessage(
+                        "This host does not support monitor selection or multi-monitor mouse coordinates");
+            }
             return true;
         }
         else {

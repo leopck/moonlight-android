@@ -94,7 +94,29 @@
     <string name="error_code_prefix">Error code:</string>
 
     <!-- General strings -->
-    <string name="ip_hint">IP address of host PC</string>
+    <string name="ip_hint">Tailscale name, 100.x address, or PC address</string>
+    <string name="away_message">You seem to be away from home. Turn on Tailscale and try again</string>
+    <string name="open_tailscale">Open Tailscale</string>
+    <string name="title_away_help">Use away from home</string>
+    <string name="summary_away_help">Set up the home server and Tailscale in four steps</string>
+    <string name="title_about_seconddesk">About SecondDesk</string>
+    <string name="summary_about_seconddesk">License, source code, and Moonlight credit</string>
+    <string name="title_quality_preset">Quality preset</string>
+    <string name="summary_quality_preset">Work optimizes sharp text. Mobile data is capped at 8 Mbps.</string>
+    <string name="quality_automatic">Automatic</string>
+    <string name="quality_work">Work</string>
+    <string name="quality_game">Game</string>
+    <string name="quality_mobile">Mobile data</string>
+    <string name="mobile_quality_hint">Mobile data: video quality is capped at 8 Mbps unless you choose another preset.</string>
+    <string name="menu_monitor">Monitor</string>
+    <string name="menu_keyboard">Keyboard</string>
+    <string name="menu_paste">Paste</string>
+    <string name="menu_mouse">Mouse</string>
+    <string name="menu_quality">Quality</string>
+    <string name="menu_details">Show details</string>
+    <string name="menu_disconnect">Disconnect</string>
+    <string name="reconnecting">Reconnecting</string>
+    <string name="cancel_reconnect">Cancel</string>
     <string name="searching_pc">Searching for host PCs on your local network…\n\n
         Ensure Sunshine is running on your host PC or GameStream is enabled in the GeForce Experience SHIELD settings.</string>
     <string name="yes">Yes</string>

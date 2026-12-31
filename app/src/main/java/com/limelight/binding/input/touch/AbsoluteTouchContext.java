@@ -6,6 +6,7 @@ import android.view.View;
 
 import com.limelight.nvstream.NvConnection;
 import com.limelight.nvstream.input.MouseButtonPacket;
+import com.limelight.ui.StreamView;
 
 public class AbsoluteTouchContext implements TouchContext {
     private int lastTouchDownX = 0;
@@ -19,6 +20,7 @@ public class AbsoluteTouchContext implements TouchContext {
     private boolean cancelled;
     private boolean confirmedLongPress;
     private boolean confirmedTap;
+    private int pointerCount;
 
     private final Runnable longPressRunnable = new Runnable() {
         @Override
@@ -55,10 +57,18 @@ public class AbsoluteTouchContext implements TouchContext {
         }
     };
 
+    private final Runnable rightButtonUpRunnable = new Runnable() {
+        @Override
+        public void run() {
+            conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_RIGHT);
+        }
+    };
+
     private static final int SCROLL_SPEED_FACTOR = 3;
 
     private static final int LONG_PRESS_TIME_THRESHOLD = 650;
     private static final int LONG_PRESS_DISTANCE_THRESHOLD = 30;
+    private static final int TAP_MOVEMENT_THRESHOLD = 20;
 
     private static final int DOUBLE_TAP_TIME_THRESHOLD = 250;
     private static final int DOUBLE_TAP_DISTANCE_THRESHOLD = 60;
@@ -114,6 +124,11 @@ public class AbsoluteTouchContext implements TouchContext {
         eventX = Math.min(Math.max(eventX, 0), targetView.getWidth());
         eventY = Math.min(Math.max(eventY, 0), targetView.getHeight());
 
+        if (targetView instanceof StreamView) {
+            float[] mapped = ((StreamView) targetView).mapToPictureCoordinates(eventX, eventY);
+            eventX = Math.round(mapped[0]);
+            eventY = Math.round(mapped[1]);
+        }
         conn.sendMousePosition((short)eventX, (short)eventY, (short)targetView.getWidth(), (short)targetView.getHeight());
     }
 
@@ -147,6 +162,14 @@ public class AbsoluteTouchContext implements TouchContext {
                 handler.removeCallbacks(leftButtonUpRunnable);
                 handler.postDelayed(leftButtonUpRunnable, 100);
             }
+        }
+
+        if (actionIndex == 1 && pointerCount == 2 &&
+                !distanceExceeds(eventX - lastTouchDownX, eventY - lastTouchDownY, TAP_MOVEMENT_THRESHOLD) &&
+                eventTime - lastTouchDownTime <= DOUBLE_TAP_TIME_THRESHOLD) {
+            conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_RIGHT);
+            handler.removeCallbacks(rightButtonUpRunnable);
+            handler.postDelayed(rightButtonUpRunnable, 100);
         }
 
         lastTouchLocationX = lastTouchUpX = eventX;
@@ -242,6 +265,7 @@ public class AbsoluteTouchContext implements TouchContext {
 
     @Override
     public void setPointerCount(int pointerCount) {
+        this.pointerCount = pointerCount;
         if (actionIndex == 0 && pointerCount > 1) {
             cancelTouch();
         }

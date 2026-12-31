@@ -1,5 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string-array name="quality_preset_names">
+        <item>@string/quality_automatic</item>
+        <item>@string/quality_work</item>
+        <item>@string/quality_game</item>
+        <item>@string/quality_mobile</item>
+    </string-array>
+    <string-array name="quality_preset_values" translatable="false">
+        <item>automatic</item>
+        <item>work</item>
+        <item>game</item>
+        <item>mobile</item>
+    </string-array>
+
     <string-array name="resolution_names">
         <item>@string/resolution_360p</item>
         <item>@string/resolution_480p</item>

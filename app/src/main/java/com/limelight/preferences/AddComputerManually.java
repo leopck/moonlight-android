@@ -24,10 +24,13 @@ import com.limelight.utils.SpinnerDialog;
 import com.limelight.utils.UiHelper;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.Service;
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
+import android.net.Uri;
 import android.content.ServiceConnection;
 import android.os.Bundle;
 import android.os.IBinder;
@@ -193,7 +196,36 @@ public class AddComputerManually extends Activity {
             else {
                 dialogText = getResources().getString(R.string.addpc_fail);
             }
-            Dialog.displayDialog(this, getResources().getString(R.string.conn_error_title), dialogText, false);
+            if (!com.limelight.productivity.TailscaleHelper.isVpnActive(this)) {
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        final AlertDialog awayDialog = new AlertDialog.Builder(AddComputerManually.this)
+                                .setTitle(R.string.conn_error_title)
+                                .setMessage(R.string.away_message)
+                                .setNegativeButton(android.R.string.cancel, null)
+                                .setPositiveButton(R.string.open_tailscale, null)
+                                .create();
+                        awayDialog.setOnShowListener(new DialogInterface.OnShowListener() {
+                            @Override
+                            public void onShow(DialogInterface dialogInterface) {
+                                awayDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {
+                                    @Override
+                                    public void onClick(View view) {
+                                        if (com.limelight.productivity.TailscaleHelper.openTailscale(AddComputerManually.this)) {
+                                            awayDialog.dismiss();
+                                        }
+                                    }
+                                });
+                            }
+                        });
+                        awayDialog.show();
+                    }
+                });
+            }
+            else {
+                Dialog.displayDialog(this, getResources().getString(R.string.conn_error_title), dialogText, false);
+            }
         }
         else {
             AddComputerManually.this.runOnUiThread(new Runnable() {
@@ -295,6 +327,15 @@ public class AddComputerManually extends Activity {
                 }
 
                 return false;
+            }
+        });
+
+        findViewById(R.id.awayHelpButton).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                Intent intent = new Intent(AddComputerManually.this, com.limelight.HelpActivity.class);
+                intent.setData(Uri.parse("file:///android_asset/away_from_home.html"));
+                startActivity(intent);
             }
         });
 

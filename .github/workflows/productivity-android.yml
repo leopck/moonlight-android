@@ -1,0 +1,74 @@
+name: Productivity Android
+
+: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      - name: KVM permissions
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Fake paired host protocol
+        run: python3 scripts/e2e/fake_host.py --self-test
+      - name: Build, JVM tests and lint
+        run: ./gradlew testNonRootDebugUnitTest lintNonRootDebug assembleNonRootDebug assembleNonRootDebugAndroidTest --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: seconddesk-apks
+          path: |
+            app/build/outputs/apk/nonRoot/debug/*.apk
+            app/build/outputs/apk/androidTest/nonRoot/debug/*.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: seconddesk-lint
+          path: app/build/reports/
+
+  emulator:
+    needs: build
+    runs-on: ubuntu-24.04
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/download-artifact@v4
+        with:
+          name: seconddesk-apks
+          path: apks
+      - name: KVM permissions
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: android-actions/setup-android@v3
+      - name: Instrumented tests on API 35 x86_64
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot
+          disable-animations: true
+          script: scripts/e2e/run.sh apks/nonRoot/debug/app-nonRoot-debug.apk apks/androidTest/nonRoot/debug/app-nonRoot-debug-androidTest.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: seconddesk-e2e-evidence
+          path: |
+            ${{ runner.temp }}/seconddesk-e2e/artifacts/
+            ${{ runner.temp }}/seconddesk-e2e/sunshine.log

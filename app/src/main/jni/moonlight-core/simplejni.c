@@ -1,4 +1,5 @@
 #include <Limelight.h>
+#include <ClipboardSnapshot.h>
 
 #include <jni.h>
 #include <android/log.h>
@@ -126,6 +127,82 @@ Java_com_limelight_nvstream_jni_MoonBridge_sendUtf8Text(JNIEnv *env, jclass claz
 JNIEXPORT void JNICALL
 Java_com_limelight_nvstream_jni_MoonBridge_stopConnection(JNIEnv *env, jclass clazz) {
     LiStopConnection();
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_limelight_nvstream_jni_MoonBridge_isClipboardNegotiated(JNIEnv *env, jclass clazz) {
+    return LiIsClipboardNegotiated() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_limelight_nvstream_jni_MoonBridge_sendClipboardSnapshot(JNIEnv *env, jclass clazz,
+                                                                  jstring text, jbyteArray png) {
+    if (!LiIsClipboardNegotiated()) {
+        return JNI_FALSE;
+    }
+
+    LI_CLIP_ITEM items[2];
+    int count = 0;
+    void* textData = NULL;
+    const jchar* textChars = NULL;
+    jbyte* pngBytes = NULL;
+    void* snapshot = NULL;
+    jboolean result = JNI_FALSE;
+
+    if (text != NULL && (*env)->GetStringLength(env, text) > 0) {
+        textChars = (*env)->GetStringChars(env, text, NULL);
+        if (textChars == NULL) {
+            goto cleanup;
+        }
+        jsize units = (*env)->GetStringLength(env, text);
+        size_t bytes = LiClipboardEncodeText((const uint16_t*)textChars, (size_t)units, NULL, 0);
+        textData = malloc(bytes);
+        if (bytes != 0 && textData == NULL) {
+            goto cleanup;
+        }
+        LiClipboardEncodeText((const uint16_t*)textChars, (size_t)units, textData, bytes);
+        items[count].kind = LI_CLIP_TEXT;
+        items[count].data = textData;
+        items[count].size = bytes;
+        count++;
+    }
+
+    if (png != NULL && (*env)->GetArrayLength(env, png) > 0) {
+        jsize length = (*env)->GetArrayLength(env, png);
+        pngBytes = (*env)->GetByteArrayElements(env, png, NULL);
+        if (pngBytes == NULL) {
+            goto cleanup;
+        }
+        items[count].kind = LI_CLIP_PNG;
+        items[count].data = pngBytes;
+        items[count].size = (size_t)length;
+        count++;
+    }
+
+    if (count == 0) {
+        goto cleanup;
+    }
+    size_t snapshotSize = LiClipboardBuildSnapshot(items, count, NULL, 0);
+    snapshot = malloc(snapshotSize);
+    if (snapshotSize == 0 || snapshot == NULL) {
+        goto cleanup;
+    }
+    if (LiClipboardBuildSnapshot(items, count, snapshot, snapshotSize) != snapshotSize) {
+        goto cleanup;
+    }
+    result = LiSendClipboardBuffer(LI_CLIPBOARD_FORMAT_SNAPSHOT, snapshot, snapshotSize) == 0 ?
+             JNI_TRUE : JNI_FALSE;
+
+cleanup:
+    free(snapshot);
+    if (pngBytes != NULL) {
+        (*env)->ReleaseByteArrayElements(env, png, pngBytes, JNI_ABORT);
+    }
+    free(textData);
+    if (textChars != NULL) {
+        (*env)->ReleaseStringChars(env, text, textChars);
+    }
+    return result;
 }
 
 JNIEXPORT void JNICALL

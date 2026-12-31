@@ -6,9 +6,12 @@ import android.util.AttributeSet;
 import android.view.KeyEvent;
 import android.view.SurfaceView;
 
+import com.limelight.productivity.ZoomTransform;
+
 public class StreamView extends SurfaceView {
     private double desiredAspectRatio;
     private InputCallbacks inputCallbacks;
+    private final ZoomTransform zoom = new ZoomTransform();
 
     public void setDesiredAspectRatio(double aspectRatio) {
         this.desiredAspectRatio = aspectRatio;
@@ -16,6 +19,24 @@ public class StreamView extends SurfaceView {
 
     public void setInputCallbacks(InputCallbacks callbacks) {
         this.inputCallbacks = callbacks;
+    }
+
+    public void zoom(float scaleFactor, float focusX, float focusY) {
+        zoom.zoom(scaleFactor, focusX, focusY, getWidth(), getHeight());
+        setPivotX(0);
+        setPivotY(0);
+        setScaleX(zoom.getScale());
+        setScaleY(zoom.getScale());
+        setTranslationX(zoom.getTranslationX());
+        setTranslationY(zoom.getTranslationY());
+    }
+
+    public float[] mapToPictureCoordinates(float x, float y) {
+        return zoom.mapToPicture(x, y, getWidth(), getHeight());
+    }
+
+    public float getPictureZoom() {
+        return zoom.getScale();
     }
 
     public StreamView(Context context) {

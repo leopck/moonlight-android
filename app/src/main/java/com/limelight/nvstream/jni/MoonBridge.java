@@ -213,6 +213,11 @@ public class MoonBridge {
     private static AudioRenderer audioRenderer;
     private static VideoDecoderRenderer videoRenderer;
     private static NvConnectionListener connectionListener;
+    private static ClipboardListener clipboardListener;
+
+    public interface ClipboardListener {
+        void clipboardReceived(String text, byte[] image, String mimeType);
+    }
 
     static {
         System.loadLibrary("moonlight-core");
@@ -364,6 +369,13 @@ public class MoonBridge {
         }
     }
 
+    public static void bridgeClipboardSnapshot(String text, byte[] image, String mimeType) {
+        ClipboardListener listener = clipboardListener;
+        if (listener != null) {
+            listener.clipboardReceived(text, image, mimeType);
+        }
+    }
+
     public static void bridgeClConnectionStarted() {
         if (connectionListener != null) {
             connectionListener.connectionStarted();
@@ -418,10 +430,15 @@ public class MoonBridge {
         MoonBridge.connectionListener = connectionListener;
     }
 
+    public static void setClipboardListener(ClipboardListener listener) {
+        clipboardListener = listener;
+    }
+
     public static void cleanupBridge() {
         MoonBridge.videoRenderer = null;
         MoonBridge.audioRenderer = null;
         MoonBridge.connectionListener = null;
+        MoonBridge.clipboardListener = null;
     }
 
     public static native int startConnection(String address, String appVersion, String gfeVersion,
@@ -437,6 +454,10 @@ public class MoonBridge {
     public static native void stopConnection();
 
     public static native void interruptConnection();
+
+    public static native boolean isClipboardNegotiated();
+
+    public static native boolean sendClipboardSnapshot(String text, byte[] png);
 
     public static native void sendMouseMove(short deltaX, short deltaY);
 

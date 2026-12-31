@@ -29,6 +29,10 @@ import com.limelight.nvstream.input.MouseButtonPacket;
 import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.preferences.GlPreferences;
 import com.limelight.preferences.PreferenceConfiguration;
+import com.limelight.productivity.ClipboardController;
+import com.limelight.productivity.ReconnectPolicy;
+import com.limelight.productivity.SessionControls;
+import com.limelight.productivity.QualityPolicy;
 import com.limelight.ui.GameGestures;
 import com.limelight.ui.StreamView;
 import com.limelight.utils.Dialog;
@@ -56,20 +60,26 @@ import android.graphics.Rect;
 import android.hardware.input.InputManager;
 import android.media.AudioManager;
 import android.net.ConnectivityManager;
+import android.net.Network;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.preference.PreferenceManager;
 import android.util.Rational;
 import android.view.Display;
 import android.view.InputDevice;
 import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.ScaleGestureDetector;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.View;
+import android.view.ViewTreeObserver;
 import android.view.View.OnGenericMotionListener;
 import android.view.View.OnSystemUiVisibilityChangeListener;
 import android.view.View.OnTouchListener;
@@ -92,7 +102,8 @@ import java.util.Locale;
 public class Game extends Activity implements SurfaceHolder.Callback,
         OnGenericMotionListener, OnTouchListener, NvConnectionListener, EvdevListener,
         OnSystemUiVisibilityChangeListener, GameGestures, StreamView.InputCallbacks,
-        PerfOverlayListener, UsbDriverService.UsbDriverStateListener, View.OnKeyListener {
+        PerfOverlayListener, UsbDriverService.UsbDriverStateListener, View.OnKeyListener,
+        SessionControls.Host {
     private int lastButtonState = 0;
 
     // Only 2 touches are supported
@@ -150,6 +161,32 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     private MediaCodecDecoderRenderer decoderRenderer;
     private boolean reportedCrash;
+
+    private SessionControls sessionControls;
+    private ClipboardController clipboardController;
+    private final ReconnectPolicy reconnectPolicy = new ReconnectPolicy();
+    private final Handler recoveryHandler = new Handler(Looper.getMainLooper());
+    private ConnectivityManager.NetworkCallback networkCallback;
+    private volatile boolean userDisconnected;
+    private volatile boolean stoppingForRestart;
+    private boolean recovering;
+    private boolean recoveryPendingSurface;
+    private boolean pausedInBackground;
+    private String restartDisplayName;
+    private boolean restartFallbackIfMissing;
+    private boolean monitorSwitching;
+    private boolean monitorRollback;
+    private String monitorPreviousDisplay;
+    private int recoveryAttempt;
+    private long recoveryStarted;
+    private int recoveryGeneration;
+    private View reconnectOverlay;
+    private android.widget.TextView reconnectText;
+    private ViewTreeObserver.OnGlobalLayoutListener keyboardLayoutListener;
+    private ScaleGestureDetector scaleGestureDetector;
+    private boolean pinchStarted;
+    private boolean hardwarePasteDown;
+    private ViewTreeObserver viewTreeObserver;
 
     private WifiManager.WifiLock highPerfWifiLock;
     private WifiManager.WifiLock lowLatencyWifiLock;
@@ -221,6 +258,18 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         prefConfig = PreferenceConfiguration.readPreferences(this);
         tombstonePrefs = Game.this.getSharedPreferences("DecoderTombstone", 0);
 
+        QualityPolicy.Values quality = new QualityPolicy().resolve(prefConfig.qualityPreset,
+                ((ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE)).isActiveNetworkMetered(),
+                getNativeWidth(), getNativeHeight(), prefConfig.width, prefConfig.height,
+                prefConfig.fps, prefConfig.bitrate);
+        prefConfig.width = quality.width;
+        prefConfig.height = quality.height;
+        prefConfig.fps = quality.fps;
+        prefConfig.bitrate = quality.bitrateKbps;
+        if (quality.mobileData) {
+            Toast.makeText(this, R.string.mobile_quality_hint, Toast.LENGTH_LONG).show();
+        }
+
         // Enter landscape unless we're on a square screen
         setPreferredOrientationForCurrentDisplay();
 
@@ -273,6 +322,15 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         notificationOverlayView = findViewById(R.id.notificationOverlay);
 
         performanceOverlayView = findViewById(R.id.performanceOverlay);
+
+        reconnectOverlay = findViewById(R.id.reconnectOverlay);
+        reconnectText = findViewById(R.id.reconnectText);
+        findViewById(R.id.cancelReconnectButton).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                disconnectFromSessionMenu();
+            }
+        });
 
         inputCaptureProvider = InputCaptureManager.getInputCaptureProvider(this, this);
 
@@ -489,8 +547,35 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 new ComputerDetails.AddressTuple(host, port),
                 httpsPort, uniqueId, config,
                 PlatformBinding.getCryptoProvider(this), serverCert, preferHttps);
+        String monitorKey = gameIntentMonitorKey(host);
+        conn.setInitialDisplayName(getSharedPreferences("ProductivityMonitors", 0)
+                .getString(monitorKey, ""));
         controllerHandler = new ControllerHandler(this, conn, this, prefConfig);
         keyboardTranslator = new KeyboardTranslator();
+        clipboardController = new ClipboardController(this, conn);
+        MoonBridge.setClipboardListener(clipboardController);
+        sessionControls = new SessionControls(this, this, conn,
+                (FrameLayout) streamView.getParent());
+        installKeyboardBarListener();
+        installNetworkCallback();
+
+        scaleGestureDetector = new ScaleGestureDetector(this, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            @Override
+            public boolean onScale(ScaleGestureDetector detector) {
+                if (pinchStarted || Math.abs(detector.getScaleFactor() - 1f) > 0.015f) {
+                    if (!pinchStarted) {
+                        for (TouchContext context : touchContextMap) {
+                            if (context != null) {
+                                context.cancelTouch();
+                            }
+                        }
+                    }
+                    pinchStarted = true;
+                    streamView.zoom(detector.getScaleFactor(), detector.getFocusX(), detector.getFocusY());
+                }
+                return true;
+            }
+        });
 
         InputManager inputManager = (InputManager) getSystemService(Context.INPUT_SERVICE);
         inputManager.registerInputDeviceListener(keyboardTranslator, null);
@@ -536,6 +621,68 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
         // The connection will be started when the surface gets created
         streamView.getHolder().addCallback(this);
+    }
+
+    private int getNativeWidth() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Display.Mode mode = UiHelper.getDisplay(this).getMode();
+            return Math.max(mode.getPhysicalWidth(), mode.getPhysicalHeight());
+        }
+        Point size = new Point();
+        UiHelper.getDisplay(this).getRealSize(size);
+        return Math.max(size.x, size.y);
+    }
+
+    private int getNativeHeight() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Display.Mode mode = UiHelper.getDisplay(this).getMode();
+            return Math.min(mode.getPhysicalWidth(), mode.getPhysicalHeight());
+        }
+        Point size = new Point();
+        UiHelper.getDisplay(this).getRealSize(size);
+        return Math.min(size.x, size.y);
+    }
+
+    private String gameIntentMonitorKey(String host) {
+        String uuid = getIntent().getStringExtra(EXTRA_PC_UUID);
+        return uuid == null || uuid.isEmpty() ? host : uuid;
+    }
+
+    private void installKeyboardBarListener() {
+        final View decor = getWindow().getDecorView();
+        viewTreeObserver = decor.getViewTreeObserver();
+        keyboardLayoutListener = new ViewTreeObserver.OnGlobalLayoutListener() {
+            @Override
+            public void onGlobalLayout() {
+                Rect visible = new Rect();
+                decor.getWindowVisibleDisplayFrame(visible);
+                int inset = Math.max(0, decor.getHeight() - visible.bottom);
+                boolean visibleKeyboard = inset > decor.getHeight() / 6;
+                sessionControls.setKeyboardVisible(visibleKeyboard, visibleKeyboard ? inset : 0);
+            }
+        };
+        viewTreeObserver.addOnGlobalLayoutListener(keyboardLayoutListener);
+    }
+
+    private void installNetworkCallback() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            return;
+        }
+        ConnectivityManager manager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+        networkCallback = new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onLost(Network network) {
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (connected && !recovering && !monitorSwitching && !userDisconnected && !isFinishing()) {
+                            beginRecovery();
+                        }
+                    }
+                });
+            }
+        };
+        manager.registerDefaultNetworkCallback(networkCallback);
     }
 
     private void setPreferredOrientationForCurrentDisplay() {
@@ -1061,6 +1208,23 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     @Override
     protected void onDestroy() {
+        userDisconnected = true;
+        recoveryGeneration++;
+        if (networkCallback != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            ((ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE))
+                    .unregisterNetworkCallback(networkCallback);
+            networkCallback = null;
+        }
+        if (keyboardLayoutListener != null && viewTreeObserver != null && viewTreeObserver.isAlive()) {
+            viewTreeObserver.removeOnGlobalLayoutListener(keyboardLayoutListener);
+        }
+        if (sessionControls != null) {
+            sessionControls.close();
+        }
+        if (clipboardController != null) {
+            clipboardController.close();
+            MoonBridge.setClipboardListener(null);
+        }
         super.onDestroy();
 
         if (controllerHandler != null) {
@@ -1089,6 +1253,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     @Override
     protected void onPause() {
+        releaseAllModifiers();
         if (isFinishing()) {
             // Stop any further input device notifications before we lose focus (and pointer capture)
             if (controllerHandler != null) {
@@ -1111,6 +1276,26 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
         if (virtualController != null) {
             virtualController.hide();
+        }
+
+        boolean inPictureInPicture = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode();
+        if (conn != null && !inPictureInPicture && !userDisconnected && !isFinishing() && !displayedFailureDialog &&
+                (connected || connecting || recovering || monitorSwitching)) {
+            pausedInBackground = true;
+            if (!recovering && !monitorSwitching) {
+                recovering = true;
+                recoveryStarted = SystemClock.elapsedRealtime();
+                recoveryAttempt = 1;
+            }
+            releaseAllModifiers();
+            UiHelper.notifyStreamEnded(this);
+            if (!stoppingForRestart) {
+                startStoppedRestart(conn.getDisplayName(), true);
+            }
+            else {
+                recoveryPendingSurface = true;
+            }
+            return;
         }
 
         if (conn != null) {
@@ -1358,6 +1543,13 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             return false;
         }
 
+        if (event.getKeyCode() == KeyEvent.KEYCODE_V && event.getRepeatCount() == 0 &&
+                event.isCtrlPressed() && !hardwarePasteDown) {
+            hardwarePasteDown = true;
+            clipboardController.pasteFromUserAction(true);
+            return true;
+        }
+
         // Handle a synthetic back button event that some Android OS versions
         // create as a result of a right-click. This event WILL repeat if
         // the right mouse button is held down, so we ignore those.
@@ -1439,6 +1631,10 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     @Override
     public boolean handleKeyUp(KeyEvent event) {
+        if (event.getKeyCode() == KeyEvent.KEYCODE_V && hardwarePasteDown) {
+            hardwarePasteDown = false;
+            return true;
+        }
         // Pass-through virtual navigation keys
         if ((event.getFlags() & KeyEvent.FLAG_VIRTUAL_HARD_KEY) != 0) {
             return false;
@@ -1823,6 +2019,17 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             return false;
         }
 
+        if (event.getPointerCount() > 0 && event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER) {
+            scaleGestureDetector.onTouchEvent(event);
+            if (pinchStarted) {
+                if (event.getActionMasked() == MotionEvent.ACTION_CANCEL ||
+                        (event.getActionMasked() == MotionEvent.ACTION_UP && event.getPointerCount() == 1)) {
+                    pinchStarted = false;
+                }
+                return true;
+            }
+        }
+
         int eventSource = event.getSource();
         int deviceSources = event.getDevice() != null ? event.getDevice().getSources() : 0;
         if ((eventSource & InputDevice.SOURCE_CLASS_JOYSTICK) != 0) {
@@ -1921,7 +2128,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                         }
                     }
                 }
-                else if (view != null && trySendPenEvent(view, event)) {
+                else if (view != null && conn.getPinnedDisplay() == null && trySendPenEvent(view, event)) {
                     // If our host supports pen events, send it directly
                     return true;
                 }
@@ -2222,8 +2429,10 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         // reaching the sides of the screen.
         eventX = Math.min(Math.max(eventX, 0), streamView.getWidth());
         eventY = Math.min(Math.max(eventY, 0), streamView.getHeight());
+        float[] mapped = streamView.mapToPictureCoordinates(eventX, eventY);
 
-        conn.sendMousePosition((short)eventX, (short)eventY, (short)streamView.getWidth(), (short)streamView.getHeight());
+        conn.sendMousePosition((short) mapped[0], (short) mapped[1],
+                (short)streamView.getWidth(), (short)streamView.getHeight());
     }
 
     @Override
@@ -2260,6 +2469,232 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     public void stageComplete(String stage) {
     }
 
+    private void releaseAllModifiers() {
+        if (sessionControls != null) {
+            sessionControls.releaseModifiers();
+        }
+        for (TouchContext context : touchContextMap) {
+            if (context != null) {
+                context.cancelTouch();
+            }
+        }
+        releaseHardwareModifier(KeyboardPacket.MODIFIER_SHIFT, (short) 0x10);
+        releaseHardwareModifier(KeyboardPacket.MODIFIER_CTRL, (short) 0x11);
+        releaseHardwareModifier(KeyboardPacket.MODIFIER_ALT, (short) 0x12);
+        releaseHardwareModifier(KeyboardPacket.MODIFIER_META, (short) 0x5b);
+        modifierFlags = 0;
+        waitingForAllModifiersUp = false;
+        specialKeyCode = KeyEvent.KEYCODE_UNKNOWN;
+        if ((lastButtonState & MotionEvent.BUTTON_PRIMARY) != 0 && conn != null) {
+            conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_LEFT);
+        }
+        if ((lastButtonState & MotionEvent.BUTTON_SECONDARY) != 0 && conn != null) {
+            conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_RIGHT);
+        }
+        if ((lastButtonState & MotionEvent.BUTTON_TERTIARY) != 0 && conn != null) {
+            conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_MIDDLE);
+        }
+        lastButtonState = 0;
+    }
+
+    private void releaseHardwareModifier(int mask, short code) {
+        if ((modifierFlags & mask) != 0 && conn != null) {
+            conn.sendKeyboardInput(code, KeyboardPacket.KEY_UP, getModifierState(), (byte) 0);
+        }
+    }
+
+    private void beginRecovery() {
+        if (recovering || userDisconnected || conn == null) {
+            return;
+        }
+        recovering = true;
+        recoveryStarted = SystemClock.elapsedRealtime();
+        recoveryAttempt = 1;
+        releaseAllModifiers();
+        reconnectText.setText(R.string.reconnecting);
+        reconnectOverlay.setVisibility(View.VISIBLE);
+        startStoppedRestart(conn.getDisplayName(), true);
+    }
+
+    @Override
+    protected void onRestart() {
+        super.onRestart();
+        if (pausedInBackground) {
+            pausedInBackground = false;
+            if (recoveryPendingSurface && streamView.getHolder().getSurface().isValid() &&
+                    !stoppingForRestart && !userDisconnected) {
+                startPendingRestart();
+            }
+        }
+    }
+
+    private void startStoppedRestart(final String displayName, final boolean fallbackIfMissing) {
+        final int generation = ++recoveryGeneration;
+        restartDisplayName = displayName;
+        restartFallbackIfMissing = fallbackIfMissing;
+        recoveryPendingSurface = false;
+        stoppingForRestart = true;
+        connecting = connected = false;
+        controllerHandler.stop();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                // Stop joins common-c's process-global teardown before any new
+                // HTTPS resume or LiStartConnection() is issued.
+                conn.stop();
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        stoppingForRestart = false;
+                        if (userDisconnected || generation != recoveryGeneration || isFinishing()) {
+                            return;
+                        }
+                        if (pausedInBackground || !streamView.getHolder().getSurface().isValid()) {
+                            recoveryPendingSurface = true;
+                            return;
+                        }
+                        startPendingRestart();
+                    }
+                });
+            }
+        }, "Ordered stream restart").start();
+    }
+
+    private void startPendingRestart() {
+        recoveryPendingSurface = false;
+        conn.prepareForResume(restartDisplayName, restartFallbackIfMissing);
+        MoonBridge.setClipboardListener(clipboardController);
+        decoderRenderer.setRenderTarget(streamView.getHolder());
+        connecting = true;
+        UiHelper.notifyStreamConnecting(Game.this);
+        conn.start(new AndroidAudioRenderer(Game.this, prefConfig.enableAudioFx),
+                decoderRenderer, Game.this);
+    }
+
+    private void scheduleRecoveryRetry() {
+        if (monitorSwitching) {
+            retryOrFailMonitorSwitch();
+            return;
+        }
+        if (!recovering || userDisconnected) {
+            return;
+        }
+        final long now = SystemClock.elapsedRealtime();
+        if (!reconnectPolicy.canAttempt(recoveryStarted, now)) {
+            recovering = false;
+            reconnectOverlay.setVisibility(View.GONE);
+            Dialog.displayDialog(this, getString(R.string.conn_terminated_title),
+                    "Could not reconnect within two minutes", true);
+            return;
+        }
+        long delay = reconnectPolicy.delayBeforeAttempt(recoveryAttempt++);
+        final int generation = recoveryGeneration;
+        recoveryHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (generation != recoveryGeneration || !recovering || userDisconnected) {
+                    return;
+                }
+                if (!reconnectPolicy.canAttempt(recoveryStarted, SystemClock.elapsedRealtime())) {
+                    recovering = false;
+                    reconnectOverlay.setVisibility(View.GONE);
+                    Dialog.displayDialog(Game.this, getString(R.string.conn_terminated_title),
+                            "Could not reconnect within two minutes", true);
+                    return;
+                }
+                startStoppedRestart(conn.getDisplayName(), true);
+            }
+        }, delay);
+    }
+
+    @Override
+    public void switchMonitor(String displayName) {
+        if (monitorSwitching || userDisconnected || displayName.equals(conn.getDisplayName())) {
+            return;
+        }
+        monitorSwitching = true;
+        monitorRollback = false;
+        monitorPreviousDisplay = conn.getDisplayName();
+        reconnectText.setText("Switching monitor");
+        reconnectOverlay.setVisibility(View.VISIBLE);
+        // Keep the final picture visible but indicate that it is not live.
+        streamView.setAlpha(0.35f);
+        releaseAllModifiers();
+        startStoppedRestart(displayName, false);
+    }
+
+    private void retryOrFailMonitorSwitch() {
+        if (!monitorSwitching) {
+            return;
+        }
+        if (!monitorRollback && monitorPreviousDisplay != null) {
+            monitorRollback = true;
+            Toast.makeText(this, "Monitor switch failed. Returning to the previous monitor",
+                    Toast.LENGTH_LONG).show();
+            startStoppedRestart(monitorPreviousDisplay, true);
+            return;
+        }
+        monitorSwitching = false;
+        streamView.setAlpha(1f);
+        reconnectOverlay.setVisibility(View.GONE);
+        Dialog.displayDialog(this, getString(R.string.conn_error_title),
+                "Neither the selected monitor nor the previous monitor could be opened", false);
+    }
+
+    @Override
+    public void pasteFromSessionMenu() {
+        clipboardController.pasteFromUserAction();
+    }
+
+    @Override
+    public void setTrackpadMode(boolean trackpad) {
+        for (TouchContext context : touchContextMap) {
+            if (context != null) {
+                context.cancelTouch();
+            }
+        }
+        prefConfig.touchscreenTrackpad = trackpad;
+        PreferenceManager.getDefaultSharedPreferences(this).edit()
+                .putBoolean("checkbox_touchscreen_trackpad", trackpad).apply();
+        for (int i = 0; i < touchContextMap.length; i++) {
+            if (trackpad) {
+                touchContextMap[i] = new RelativeTouchContext(conn, i,
+                        REFERENCE_HORIZ_RES, REFERENCE_VERT_RES, streamView, prefConfig);
+            }
+            else {
+                touchContextMap[i] = new AbsoluteTouchContext(conn, i, streamView);
+            }
+        }
+        Toast.makeText(this, trackpad ? "Trackpad" : "Direct touch", Toast.LENGTH_SHORT).show();
+    }
+
+    @Override
+    public boolean isTrackpadMode() {
+        return prefConfig.touchscreenTrackpad;
+    }
+
+    @Override
+    public void qualitySelectionChanged() {
+        Toast.makeText(this, "Quality applies on the next connection", Toast.LENGTH_SHORT).show();
+    }
+
+    @Override
+    public void toggleDetails() {
+        performanceOverlayView.setVisibility(performanceOverlayView.getVisibility() == View.VISIBLE ?
+                View.GONE : View.VISIBLE);
+    }
+
+    @Override
+    public void disconnectFromSessionMenu() {
+        userDisconnected = true;
+        recovering = monitorSwitching = false;
+        recoveryGeneration++;
+        reconnectOverlay.setVisibility(View.GONE);
+        releaseAllModifiers();
+        stopConnection();
+        finish();
+    }
+
     private void stopConnection() {
         if (connecting || connected) {
             connecting = connected = false;
@@ -2285,6 +2720,24 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     @Override
     public void stageFailed(final String stage, final int portFlags, final int errorCode) {
+        if (stoppingForRestart) {
+            return;
+        }
+        if ((recovering || monitorSwitching) && !userDisconnected) {
+            if (recovering && conn.wasPairingLost()) {
+                recovering = false;
+                reconnectOverlay.setVisibility(View.GONE);
+            }
+            else {
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        scheduleRecoveryRetry();
+                    }
+                });
+                return;
+            }
+        }
         // Perform a connection test if the failure could be due to a blocked port
         // This does network I/O, so don't do it on the main thread.
         final int portTestResult = MoonBridge.testClientConnectivity(ServerHelper.CONNECTION_TEST_SERVER, 443, portFlags);
@@ -2325,6 +2778,27 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     @Override
     public void connectionTerminated(final int errorCode) {
+        if (stoppingForRestart) {
+            return;
+        }
+        if ((recovering || monitorSwitching) && !userDisconnected) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    scheduleRecoveryRetry();
+                }
+            });
+            return;
+        }
+        if (reconnectPolicy.shouldRetry(errorCode, userDisconnected || isFinishing(), conn.wasPairingLost())) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    beginRecovery();
+                }
+            });
+            return;
+        }
         // Perform a connection test if the failure could be due to a blocked port
         // This does network I/O, so don't do it on the main thread.
         final int portFlags = MoonBridge.getPortFlagsFromTerminationErrorCode(errorCode);
@@ -2441,6 +2915,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
+                if (stoppingForRestart || userDisconnected) {
+                    return;
+                }
                 if (spinner != null) {
                     spinner.dismiss();
                     spinner = null;
@@ -2448,6 +2925,28 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
                 connected = true;
                 connecting = false;
+                if (monitorSwitching) {
+                    monitorSwitching = false;
+                    monitorRollback = false;
+                    streamView.setAlpha(1f);
+                    reconnectOverlay.setVisibility(View.GONE);
+                    getSharedPreferences("ProductivityMonitors", 0).edit()
+                            .putString(gameIntentMonitorKey(getIntent().getStringExtra(EXTRA_HOST)),
+                                    conn.getDisplayName()).apply();
+                    sessionControls.onConnected();
+                }
+                else if (recovering) {
+                    recovering = false;
+                    recoveryGeneration++;
+                    reconnectOverlay.setVisibility(View.GONE);
+                    sessionControls.onConnected();
+                }
+                else {
+                    getSharedPreferences("ProductivityMonitors", 0).edit()
+                            .putString(gameIntentMonitorKey(getIntent().getStringExtra(EXTRA_HOST)),
+                                    conn.getDisplayName()).apply();
+                    sessionControls.onConnected();
+                }
 
                 // The activity state could have changed before our runnable was scheduled
                 if (isFinishing() || isDestroyed()) {
@@ -2549,15 +3048,20 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             throw new IllegalStateException("Surface changed before creation!");
         }
 
+        decoderRenderer.setRenderTarget(holder);
         if (!attemptedConnection) {
             attemptedConnection = true;
+            connecting = true;
 
             // Update GameManager state to indicate we're "loading" while connecting
             UiHelper.notifyStreamConnecting(Game.this);
 
-            decoderRenderer.setRenderTarget(holder);
             conn.start(new AndroidAudioRenderer(Game.this, prefConfig.enableAudioFx),
                     decoderRenderer, Game.this);
+        }
+        else if (recoveryPendingSurface && (recovering || monitorSwitching) &&
+                !stoppingForRestart && !userDisconnected) {
+            startPendingRestart();
         }
     }
 
@@ -2608,12 +3112,21 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             throw new IllegalStateException("Surface destroyed before creation!");
         }
 
+        surfaceCreated = false;
         if (attemptedConnection) {
             // Let the decoder know immediately that the surface is gone
             decoderRenderer.prepareForStop();
 
-            if (connected) {
-                stopConnection();
+            if ((connected || connecting) && !stoppingForRestart && !userDisconnected) {
+                if (!recovering && !monitorSwitching) {
+                    recovering = true;
+                    recoveryStarted = SystemClock.elapsedRealtime();
+                    recoveryAttempt = 1;
+                    reconnectText.setText(R.string.reconnecting);
+                    reconnectOverlay.setVisibility(View.VISIBLE);
+                }
+                releaseAllModifiers();
+                startStoppedRestart(conn.getDisplayName(), true);
             }
         }
     }

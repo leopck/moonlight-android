@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Use SecondDesk away from home</title>
+<style>body{font:18px sans-serif;max-width:52em;margin:2em auto;padding:0 1em;line-height:1.5;color:#20242a}li{margin:1em 0}code{background:#eee;padding:.15em}</style></head>
+<body><h1>Use SecondDesk away from home</h1>
+<p>Your PC and its Sunshine server stay at home. Your phone connects through Tailscale. SecondDesk does not send your stream through our servers.</p>
+<ol>
+<li><b>At home, keep the PC on.</b> Install Sunshine and the SecondDesk home server package on the PC or on an always-on device at home. Pair this phone while both devices are on the same network.</li>
+<li><b>Join the private network.</b> Install the official Tailscale app on this phone and sign in. Follow the home server setup to add the PC and phone to the same tailnet.</li>
+<li><b>Turn on Tailscale before leaving.</b> Check that the VPN indicator is visible. In SecondDesk choose <b>Add computer</b> and enter the PC's Tailscale name (for example <code>office-pc</code>) or its <code>100.x</code> address.</li>
+<li><b>Start the stream.</b> Open the computer and app as usual. On mobile data SecondDesk chooses the Mobile data quality preset unless you chose another quality. Keep Tailscale on for the whole session.</li>
+</ol>
+<p>No public streaming port is needed on your router. Tailscale encrypts the connection between your devices.</p>
+</body></html>

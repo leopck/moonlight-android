@@ -2,6 +2,7 @@ package com.limelight.preferences;
 
 import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
@@ -27,6 +28,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 
+import com.limelight.HelpActivity;
 import com.limelight.LimeLog;
 import com.limelight.PcView;
 import com.limelight.R;
@@ -276,6 +278,19 @@ public class StreamSettings extends Activity {
 
             addPreferencesFromResource(R.xml.preferences);
             PreferenceScreen screen = getPreferenceScreen();
+            Preference.OnPreferenceClickListener helpListener = new Preference.OnPreferenceClickListener() {
+                @Override
+                public boolean onPreferenceClick(Preference preference) {
+                    String page = "about_seconddesk".equals(preference.getKey()) ?
+                            "about_seconddesk.html" : "away_from_home.html";
+                    Intent intent = new Intent(getActivity(), HelpActivity.class);
+                    intent.setData(Uri.parse("file:///android_asset/" + page));
+                    startActivity(intent);
+                    return true;
+                }
+            };
+            findPreference("away_from_home_help").setOnPreferenceClickListener(helpListener);
+            findPreference("about_seconddesk").setOnPreferenceClickListener(helpListener);
 
             // hide on-screen controls category on non touch screen devices
             if (!getActivity().getPackageManager().hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)) {

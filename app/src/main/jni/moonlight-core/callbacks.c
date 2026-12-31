@@ -1,10 +1,13 @@
 #include <jni.h>
 
+#include <errno.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <Limelight.h>
+#include <ClipboardSnapshot.h>
 
 #include <opus_multistream.h>
 #include <android/log.h>
@@ -39,6 +42,7 @@ static jmethodID BridgeClSetHdrModeMethod;
 static jmethodID BridgeClRumbleTriggersMethod;
 static jmethodID BridgeClSetMotionEventStateMethod;
 static jmethodID BridgeClSetControllerLEDMethod;
+static jmethodID BridgeClipboardSnapshotMethod;
 static jbyteArray DecodedFrameBuffer;
 static jshortArray DecodedAudioBuffer;
 
@@ -151,6 +155,134 @@ Java_com_limelight_nvstream_jni_MoonBridge_init(JNIEnv *env, jclass clazz) {
     BridgeClRumbleTriggersMethod = (*env)->GetStaticMethodID(env, clazz, "bridgeClRumbleTriggers", "(SSS)V");
     BridgeClSetMotionEventStateMethod = (*env)->GetStaticMethodID(env, clazz, "bridgeClSetMotionEventState", "(SBS)V");
     BridgeClSetControllerLEDMethod = (*env)->GetStaticMethodID(env, clazz, "bridgeClSetControllerLED", "(SBBB)V");
+    BridgeClipboardSnapshotMethod = (*env)->GetStaticMethodID(env, clazz, "bridgeClipboardSnapshot", "(Ljava/lang/String;[BLjava/lang/String;)V");
+}
+
+static void DeliverClipboardSnapshot(JNIEnv* env, const void* data, size_t length) {
+    LI_CLIP_ITEM items[LI_CLIP_MAX_ITEMS];
+    int itemCount = LiClipboardParseSnapshot(data, length, items);
+    if (itemCount < 0) {
+        return;
+    }
+
+    jstring text = NULL;
+    jbyteArray image = NULL;
+    jstring mimeType = NULL;
+    const LI_CLIP_ITEM* selectedImage = NULL;
+
+    for (int i = 0; i < itemCount; i++) {
+        const LI_CLIP_ITEM* item = &items[i];
+        if (item->kind == LI_CLIP_TEXT && text == NULL) {
+            size_t units = LiClipboardDecodeText(item->data, item->size, NULL, 0);
+            jchar* decoded = malloc((units == 0 ? 1 : units) * sizeof(jchar));
+            if (units != 0 && decoded == NULL) {
+                goto cleanup;
+            }
+            LiClipboardDecodeText(item->data, item->size, decoded, units);
+            text = (*env)->NewString(env, decoded, (jsize)units);
+            free(decoded);
+            if (text == NULL || (*env)->ExceptionCheck(env)) {
+                goto cleanup;
+            }
+        }
+        else if (item->kind == LI_CLIP_PNG) {
+            selectedImage = item;
+        }
+        else if (selectedImage == NULL &&
+                 (item->kind == LI_CLIP_JPEG || item->kind == LI_CLIP_JFIF || item->kind == LI_CLIP_DIB)) {
+            selectedImage = item;
+        }
+    }
+
+    if (selectedImage != NULL) {
+        size_t prefix = selectedImage->kind == LI_CLIP_DIB ? LI_CLIP_BMP_HEADER_BYTES : 0;
+        image = (*env)->NewByteArray(env, (jsize)(selectedImage->size + prefix));
+        if (image == NULL || (*env)->ExceptionCheck(env)) {
+            goto cleanup;
+        }
+        if (prefix != 0) {
+            uint8_t header[LI_CLIP_BMP_HEADER_BYTES];
+            if (LiClipboardBmpHeader(selectedImage->data, selectedImage->size, header) != 0) {
+                goto cleanup;
+            }
+            (*env)->SetByteArrayRegion(env, image, 0, LI_CLIP_BMP_HEADER_BYTES, (jbyte*)header);
+        }
+        (*env)->SetByteArrayRegion(env, image, (jsize)prefix, (jsize)selectedImage->size,
+                                   (const jbyte*)selectedImage->data);
+        if ((*env)->ExceptionCheck(env)) {
+            goto cleanup;
+        }
+        const char* mime = selectedImage->kind == LI_CLIP_PNG ? "image/png" :
+                           selectedImage->kind == LI_CLIP_DIB ? "image/bmp" : "image/jpeg";
+        mimeType = (*env)->NewStringUTF(env, mime);
+        if (mimeType == NULL || (*env)->ExceptionCheck(env)) {
+            goto cleanup;
+        }
+    }
+
+    if (text != NULL || image != NULL) {
+        (*env)->CallStaticVoidMethod(env, GlobalBridgeClass, BridgeClipboardSnapshotMethod,
+                                     text, image, mimeType);
+    }
+
+cleanup:
+    if (text != NULL) {
+        (*env)->DeleteLocalRef(env, text);
+    }
+    if (image != NULL) {
+        (*env)->DeleteLocalRef(env, image);
+    }
+    if (mimeType != NULL) {
+        (*env)->DeleteLocalRef(env, mimeType);
+    }
+    HandleNativeThreadException(env);
+}
+
+void BridgeClClipboardBufferReceived(uint32_t format, const void* data, size_t length) {
+    if (format != LI_CLIPBOARD_FORMAT_SNAPSHOT) {
+        return;
+    }
+    JNIEnv* env = GetThreadEnv();
+    if (env == NULL || (*env)->ExceptionCheck(env)) {
+        return;
+    }
+    DeliverClipboardSnapshot(env, data, length);
+}
+
+void BridgeClClipboardReceived(uint32_t format, uint64_t totalBytes, int fd) {
+    void* data = NULL;
+    size_t offset = 0;
+
+    // The callback owns the duplicate descriptor on every exit path.
+    if (format != LI_CLIPBOARD_FORMAT_SNAPSHOT || totalBytes > LI_CLIP_MAX_SNAPSHOT_BYTES) {
+        close(fd);
+        return;
+    }
+
+    data = malloc((size_t)totalBytes);
+    if (totalBytes != 0 && data == NULL) {
+        close(fd);
+        return;
+    }
+    while (offset < (size_t)totalBytes) {
+        ssize_t bytes = read(fd, (uint8_t*)data + offset, (size_t)totalBytes - offset);
+        if (bytes < 0 && errno == EINTR) {
+            continue;
+        }
+        if (bytes <= 0) {
+            free(data);
+            close(fd);
+            return;
+        }
+        offset += (size_t)bytes;
+    }
+    close(fd);
+
+    JNIEnv* env = GetThreadEnv();
+    if (env != NULL && !(*env)->ExceptionCheck(env)) {
+        DeliverClipboardSnapshot(env, data, offset);
+    }
+    free(data);
 }
 
 int BridgeDrSetup(int videoFormat, int width, int height, int redrawRate, void* context, int drFlags) {
@@ -580,6 +712,8 @@ static CONNECTION_LISTENER_CALLBACKS BridgeConnListenerCallbacks = {
         .rumbleTriggers = BridgeClRumbleTriggers,
         .setMotionEventState = BridgeClSetMotionEventState,
         .setControllerLED = BridgeClSetControllerLED,
+        .clipboardReceived = BridgeClClipboardReceived,
+        .clClipboardBufferReceived = BridgeClClipboardBufferReceived,
 };
 
 static bool
@@ -635,7 +769,8 @@ Java_com_limelight_nvstream_jni_MoonBridge_startConnection(JNIEnv *env, jclass c
             .clientRefreshRateX100 = clientRefreshRateX100,
             .encryptionFlags = ENCFLG_AUDIO,
             .colorSpace = colorSpace,
-            .colorRange = colorRange
+            .colorRange = colorRange,
+            .clientFeatures = LI_FF_CLIPBOARD_V1,
     };
 
     jbyte* riAesKeyBuf = (*env)->GetByteArrayElements(env, riAesKey, NULL);

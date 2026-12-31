@@ -22,6 +22,29 @@
         <requestFocus />
     </com.limelight.ui.StreamView>
 
+    <LinearLayout
+        android:id="@+id/reconnectOverlay"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:orientation="vertical"
+        android:gravity="center"
+        android:padding="24dp"
+        android:background="#CC000000"
+        android:visibility="gone">
+        <TextView
+            android:id="@+id/reconnectText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/reconnecting"
+            android:textAppearance="?android:attr/textAppearanceLarge" />
+        <Button
+            android:id="@+id/cancelReconnectButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/cancel_reconnect" />
+    </LinearLayout>
+
     <TextView
         android:id="@+id/performanceOverlay"
         android:layout_width="wrap_content"
