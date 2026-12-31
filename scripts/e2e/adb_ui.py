@@ -40,9 +40,15 @@ def nodes():
 def find(wanted, timeout=60):
     deadline = time.time() + timeout
     while True:
-        matches = [node for node in nodes() if wanted(node)]
+        shown = nodes()
+        matches = [node for node in shown if wanted(node)]
         if matches:
             return matches[0]
+        # The build machine is slow, and Android then complains about its own launcher.
+        if any("isn't responding" in node.get("text", "") for node in shown):
+            for node in shown:
+                if node.get("text") == "Wait":
+                    tap(node)
         if time.time() > deadline:
             raise RuntimeError("Not on the screen in time")
         time.sleep(1)
