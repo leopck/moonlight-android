@@ -260,7 +260,7 @@ public class NvConnection {
                 if (linkProperties != null) {
                     InetAddress serverAddress;
                     try {
-                        serverAddress = resolveServerAddress();
+                        serverAddress = resolveServerAddress(context);
                     } catch (IOException e) {
                         e.printStackTrace();
 
