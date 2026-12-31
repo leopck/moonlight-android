@@ -69,7 +69,10 @@ def step(message):
 
 
 def open_app():
-    adb("shell", "am", "start", "-W", "-n", PACKAGE + "/com.limelight.PcView")
+    """Exactly what a tap on the app icon does: a running app comes back as it was."""
+    adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN",
+        "-c", "android.intent.category.LAUNCHER", "-f", "0x10200000",
+        "-n", PACKAGE + "/com.limelight.PcView")
 
 
 def host_api(body=None):
@@ -125,7 +128,10 @@ def pair_and_stream():
 
 if __name__ == "__main__":
     try:
-        pair_and_stream()
+        if sys.argv[1:] == ["open"]:
+            open_app()
+        else:
+            pair_and_stream()
     except Exception:
         screenshot("failed")
         for shown in nodes():

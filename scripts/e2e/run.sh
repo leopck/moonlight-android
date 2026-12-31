@@ -132,8 +132,7 @@ wait_for 40 "the picture is back" moving_picture resumed
 BEFORE=$(connections)
 adb shell input keyevent KEYCODE_HOME
 sleep 5
-adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
-  -n io.github.leopck.seconddesk.debug/com.limelight.PcView >/dev/null
+python3 "$SCRIPT_DIR/adb_ui.py" open
 wait_for 60 "the session continues after leaving the app" connected_more_than "$BEFORE"
 wait_for 40 "the picture is back after leaving the app" moving_picture returned
 
