@@ -97,6 +97,8 @@ adb wait-for-device
 # The build machine is slow. Without this, Android covers the app with "Pixel
 # Launcher isn't responding", and a large screen makes everything slower.
 adb shell settings put global hide_error_dialogs 1
+# Android's own "Viewing full screen" tip would take the first tap.
+adb shell settings put secure immersive_mode_confirmations confirmed
 adb shell wm size 720x1520
 adb shell wm density 280
 adb install -r -g "$APP_APK"
