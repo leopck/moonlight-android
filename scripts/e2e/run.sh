@@ -1,145 +1,133 @@
 #!/usr/bin/env bash
-# Runs only on an ubuntu CI runner with KVM and a booted API 35 emulator.
+# A real session on a GitHub ubuntu machine: the released Sunshine for Linux, a
+# moving picture on a virtual display, and the app in an Android emulator.
+# Needs KVM and a started emulator with root (google_apis image).
 set -euo pipefail
 
-APP_APK=${1:?nonRoot debug APK required}
-TEST_APK=${2:?nonRoot debug androidTest APK required}
+APP_APK=${1:?app APK required}
+TEST_APK=${2:?instrumented test APK required}
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 E2E_DIR=${RUNNER_TEMP:-/tmp}/seconddesk-e2e
-ARTIFACTS="$E2E_DIR/artifacts"
-DISPLAY_NUMBER=:99
-SUNSHINE_USER=e2e
-SUNSHINE_PASSWORD=e2e-only-password
+export ARTIFACTS="$E2E_DIR/artifacts"
+export DISPLAY=:99
+USER_NAME=e2e
+PASSWORD=e2e-only-password
+SUNSHINE_AUTH=$(printf '%s:%s' "$USER_NAME" "$PASSWORD" | base64)
+export SUNSHINE_AUTH
+SUNSHINE_LOG="$ARTIFACTS/sunshine.log"
+INPUT_LOG="$ARTIFACTS/input.log"
 mkdir -p "$ARTIFACTS"
-SUNSHINE_PID=
-CURL_AUTH=()
-if [[ -n "${GITHUB_TOKEN:-}" ]]; then
-  CURL_AUTH=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
-fi
-XVFB_PID=
-PATTERN_PID=
-INPUT_PID=
-NETWORK_BLOCKED=0
 
+PIDS=()
 cleanup() {
-  if [[ "$NETWORK_BLOCKED" == 1 ]]; then
-    adb shell su 0 iptables -D OUTPUT -j DROP >/dev/null 2>&1 || true
-    adb shell su 0 ip6tables -D OUTPUT -j DROP >/dev/null 2>&1 || true
-  fi
-  for pid in "$INPUT_PID" "$PATTERN_PID" "$SUNSHINE_PID" "$XVFB_PID"; do
-    if [[ -n "$pid" ]]; then
-      kill "$pid" >/dev/null 2>&1 || true
-    fi
+  local status=$?
+  adb exec-out screencap -p >"$ARTIFACTS/last-screen.png" 2>/dev/null || true
+  adb logcat -d >"$ARTIFACTS/logcat.txt" 2>/dev/null || true
+  for pid in "${PIDS[@]}"; do
+    sudo kill "$pid" 2>/dev/null || true
   done
+  exit "$status"
 }
 trap cleanup EXIT
 
-sudo apt-get update
-sudo apt-get install -y xvfb ffmpeg xinput x11-utils curl ca-certificates openssl python3 python3-pil
+wait_for() { # wait_for <seconds> <description> <command...>
+  local limit=$1 what=$2 start=$SECONDS
+  shift 2
+  until "$@"; do
+    if ((SECONDS - start > limit)); then
+      echo "FAILED: $what (waited $limit s)"
+      exit 1
+    fi
+    sleep 1
+  done
+  echo "ok: $what after $((SECONDS - start)) s"
+}
 
-RELEASE_JSON="$E2E_DIR/release.json"
-curl -fsSL "${CURL_AUTH[@]}" \
-  https://api.github.com/repos/LizardByte/Sunshine/releases/latest -o "$RELEASE_JSON"
-PACKAGE_URL=$(python3 - "$RELEASE_JSON" <<'PY'
-import json, sys
-release = json.load(open(sys.argv[1]))
-assets = [a["browser_download_url"] for a in release["assets"]]
-matches = [u for u in assets if u.endswith("amd64.deb") and "ubuntu" in u]
-if not matches:
-    matches = [u for u in assets if u.endswith("amd64.deb")]
-if not matches:
-    raise SystemExit("No upstream Linux amd64 .deb in latest Sunshine release")
-preferred = [u for u in matches if "24.04" in u]
-print((preferred or sorted(matches))[0])
-PY
-)
+host_answers() { curl -fsSk -m 3 -H "Authorization: Basic $SUNSHINE_AUTH" https://127.0.0.1:47990/api/config >/dev/null 2>&1; }
+
+moving_picture() {
+  adb exec-out screencap -p >"$ARTIFACTS/$1-1.png"
+  sleep 1
+  adb exec-out screencap -p >"$ARTIFACTS/$1-2.png"
+  python3 "$SCRIPT_DIR/verify_pattern.py" "$ARTIFACTS/$1-1.png" "$ARTIFACTS/$1-2.png"
+}
+
+connections() { grep -c 'CLIENT CONNECTED' "$SUNSHINE_LOG" || true; }
+connected_more_than() { (($(connections) > $1)); }
+pressed() { grep -q "press $1" "$INPUT_LOG"; }
+
+echo "::group::Install the host"
+sudo apt-get update -q
+sudo apt-get install -yq xvfb ffmpeg curl python3-pil
+curl -fsSL -H "Authorization: Bearer ${GITHUB_TOKEN:?}" \
+  https://api.github.com/repos/LizardByte/Sunshine/releases/latest -o "$E2E_DIR/release.json"
+PACKAGE_URL=$(jq -r '[.assets[].browser_download_url | select(test("ubuntu.*24.04.*amd64.*[.]deb$"))][0]' "$E2E_DIR/release.json")
+echo "host package: $PACKAGE_URL"
 curl -fsSL "$PACKAGE_URL" -o "$E2E_DIR/sunshine.deb"
-sudo apt-get install -y "$E2E_DIR/sunshine.deb"
+sudo apt-get install -yq "$E2E_DIR/sunshine.deb"
+sudo modprobe uinput || true
+sudo chmod 666 /dev/uinput || true
+echo "::endgroup::"
 
-Xvfb "$DISPLAY_NUMBER" -screen 0 1280x720x24 +extension GLX >"$E2E_DIR/xvfb.log" 2>&1 &
-XVFB_PID=$!
-export DISPLAY="$DISPLAY_NUMBER"
+Xvfb "$DISPLAY" -screen 0 1280x720x24 >"$ARTIFACTS/xvfb.log" 2>&1 &
+PIDS+=($!)
 sleep 2
-ffplay -loglevel error -fs -autoexit -an -f lavfi \
-  -i 'testsrc2=size=1280x720:rate=30' >"$E2E_DIR/pattern.log" 2>&1 &
-PATTERN_PID=$!
-xinput test-xi2 --root >"$ARTIFACTS/xinput.log" 2>&1 &
-INPUT_PID=$!
+ffplay -loglevel error -fs -an -f lavfi -i 'testsrc2=size=1280x720:rate=30' >"$ARTIFACTS/pattern.log" 2>&1 &
+PIDS+=($!)
+sudo python3 "$SCRIPT_DIR/watch_input.py" >"$INPUT_LOG" 2>&1 &
+PIDS+=($!)
 
-CONFIG="$E2E_DIR/sunshine.conf"
-cat >"$CONFIG" <<'EOF'
+cat >"$E2E_DIR/sunshine.conf" <<EOF
 sunshine_name = fixture
 capture = x11
 encoder = software
-min_log_level = info
+system_tray = disabled
+file_state = $E2E_DIR/state.json
+credentials_file = $E2E_DIR/state.json
+log_path = $E2E_DIR/sunshine-file.log
 EOF
-(cd "$E2E_DIR" && sunshine --creds "$SUNSHINE_USER" "$SUNSHINE_PASSWORD") >"$E2E_DIR/credentials.log" 2>&1 || true
-(cd "$E2E_DIR" && sunshine "$CONFIG") >"$E2E_DIR/sunshine.log" 2>&1 &
-SUNSHINE_PID=$!
-for attempt in $(seq 1 60); do
-  if curl -fsSk -u "$SUNSHINE_USER:$SUNSHINE_PASSWORD" https://127.0.0.1:47990/api/config >/dev/null; then
-    break
-  fi
-  if [[ "$attempt" == 60 ]]; then
-    cat "$E2E_DIR/sunshine.log"
-    exit 1
-  fi
-  sleep 1
-done
-
-adb wait-for-device
-adb install -r "$APP_APK"
-adb install -r "$TEST_APK"
-adb logcat -c
-adb shell am instrument -w io.github.leopck.seconddesk.debug.test/androidx.test.runner.AndroidJUnitRunner
-python3 "$SCRIPT_DIR/adb_ui.py" add-pair-stream
-
-adb exec-out screencap -p >"$ARTIFACTS/stream-1.png"
-sleep 3
-adb exec-out screencap -p >"$ARTIFACTS/stream-2.png"
-python3 "$SCRIPT_DIR/verify_pattern.py" "$ARTIFACTS/stream-1.png" "$ARTIFACTS/stream-2.png"
-
-BEFORE_INPUT=$(wc -l <"$ARTIFACTS/xinput.log")
-adb shell input tap 500 400
-adb shell input keyevent KEYCODE_A
-sleep 3
-AFTER_INPUT=$(wc -l <"$ARTIFACTS/xinput.log")
-if [[ "$AFTER_INPUT" -le "$BEFORE_INPUT" ]] || ! grep -Eq 'ButtonPress|key press' "$ARTIFACTS/xinput.log"; then
-  echo "No host tap/key event reached the X display"
-  exit 1
-fi
+sunshine "$E2E_DIR/sunshine.conf" --creds "$USER_NAME" "$PASSWORD" >/dev/null 2>&1 || true
+sunshine "$E2E_DIR/sunshine.conf" >"$SUNSHINE_LOG" 2>&1 &
+PIDS+=($!)
+wait_for 60 "the host answers" host_answers
 
 adb root >/dev/null
+sleep 2
 adb wait-for-device
-RESUMES_BEFORE=$(grep -ci resume "$E2E_DIR/sunshine.log" || true)
-adb shell su 0 iptables -I OUTPUT -j DROP
-adb shell su 0 ip6tables -I OUTPUT -j DROP || true
-NETWORK_BLOCKED=1
-sleep 10
-adb shell su 0 iptables -D OUTPUT -j DROP
-adb shell su 0 ip6tables -D OUTPUT -j DROP || true
-NETWORK_BLOCKED=0
-for attempt in $(seq 1 75); do
-  sleep 2
-  adb exec-out screencap -p >"$ARTIFACTS/reconnect-$attempt.png"
-  if [[ $(stat -c %s "$ARTIFACTS/reconnect-$attempt.png") -lt 20000 ]]; then
-    continue
-  fi
-  sleep 3
-  adb exec-out screencap -p >"$ARTIFACTS/reconnected.png"
-  if python3 "$SCRIPT_DIR/verify_pattern.py" "$ARTIFACTS/reconnect-$attempt.png" "$ARTIFACTS/reconnected.png" >/dev/null 2>&1; then
-    RESUMES_AFTER=$(grep -ci resume "$E2E_DIR/sunshine.log" || true)
-    if [[ "$RESUMES_AFTER" -le "$RESUMES_BEFORE" ]]; then
-      echo "Picture returned without a host /resume"
-      exit 1
-    fi
-    mv "$ARTIFACTS/reconnect-$attempt.png" "$ARTIFACTS/recovered-first.png"
-    python3 "$SCRIPT_DIR/verify_pattern.py" "$ARTIFACTS/recovered-first.png" "$ARTIFACTS/reconnected.png"
-    echo "real Sunshine pair, picture, host input, 10-second network cut and automatic /resume: PASS"
-    exit 0
-  fi
-  rm -f "$ARTIFACTS/reconnect-$attempt.png"
-done
-cat "$E2E_DIR/sunshine.log"
-echo "Stream did not automatically resume"
-exit 1
+adb install -r -g "$APP_APK"
+adb install -r "$TEST_APK"
+adb logcat -c
+adb shell am instrument -w io.github.leopck.seconddesk.debug.test/androidx.test.runner.AndroidJUnitRunner \
+  | tee "$ARTIFACTS/instrumented.txt"
+grep -q '^OK (' "$ARTIFACTS/instrumented.txt" || { echo "FAILED: tests on the device"; exit 1; }
+
+python3 "$SCRIPT_DIR/adb_ui.py"
+wait_for 60 "the app connected" connected_more_than 0
+wait_for 40 "the app shows the moving picture" moving_picture stream
+
+adb shell input tap 640 360
+wait_for 10 "a tap clicks on the host" pressed BTN_LEFT
+adb shell input keyevent KEYCODE_A
+wait_for 10 "a key arrives on the host" pressed KEY_A
+
+# Lose the network for longer than the stream survives.
+BEFORE=$(connections)
+adb shell iptables -I OUTPUT ! -o lo -j DROP
+adb shell iptables -I INPUT ! -i lo -j DROP
+sleep 25
+adb exec-out screencap -p >"$ARTIFACTS/offline.png"
+adb shell iptables -D OUTPUT ! -o lo -j DROP
+adb shell iptables -D INPUT ! -i lo -j DROP
+wait_for 60 "the app reconnected by itself" connected_more_than "$BEFORE"
+wait_for 40 "the picture is back" moving_picture resumed
+
+# Leave the app and come back.
+BEFORE=$(connections)
+adb shell input keyevent KEYCODE_HOME
+sleep 5
+adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
+  -n io.github.leopck.seconddesk.debug/com.limelight.PcView >/dev/null
+wait_for 60 "the session continues after leaving the app" connected_more_than "$BEFORE"
+wait_for 40 "the picture is back after leaving the app" moving_picture returned
+
+echo "All session checks passed."

@@ -21,6 +21,18 @@ public class QualityPolicyTest {
     }
 
     @Test
+    public void mobileNeverUsesNonStandardWidth() {
+        QualityPolicy.Values values = policy.resolve(QualityPolicy.MOBILE, true,
+                2560, 1440, 1600, 900, 60, 10000);
+        assertEquals(1280, values.width);
+        assertEquals(720, values.height);
+        values = policy.resolve(QualityPolicy.MOBILE, false,
+                2560, 1440, 1920, 720, 60, 10000);
+        assertEquals(1920, values.width);
+        assertEquals(1080, values.height);
+    }
+
+    @Test
     public void explicitGameChoiceWinsOnMeteredNetwork() {
         QualityPolicy.Values values = policy.resolve(QualityPolicy.GAME, true,
                 2560, 1440, 1280, 720, 60, 20000);

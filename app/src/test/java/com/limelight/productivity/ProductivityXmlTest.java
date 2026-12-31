@@ -49,6 +49,13 @@ public class ProductivityXmlTest {
         assertTrue(ProductivityXml.hidesDisplayPicker(403));
     }
 
+    @Test
+    public void malformedPinnedFieldsNeverFailLaunch() {
+        assertNull(ProductivityXml.parsePinnedDisplay("not XML"));
+        assertNull(ProductivityXml.parsePinnedDisplay(
+                "<root><ProductivityDisplay><Name>two</Name></ProductivityDisplay></root>"));
+    }
+
     @Test(expected = IOException.class)
     public void malformedDisplayHidesPicker() throws Exception {
         ProductivityXml.parseDisplayList("<root><Display><Name>bad</Name>" +

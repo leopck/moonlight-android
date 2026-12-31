@@ -52,11 +52,23 @@ public class ServerHelper {
         return i;
     }
 
+    private static void putAddress(Intent intent, String hostKey, String portKey,
+                                   ComputerDetails.AddressTuple address) {
+        if (address != null) {
+            intent.putExtra(hostKey, address.address);
+            intent.putExtra(portKey, address.port);
+        }
+    }
+
     public static Intent createStartIntent(Activity parent, NvApp app, ComputerDetails computer,
                                            ComputerManagerService.ComputerManagerBinder managerBinder) {
         Intent intent = new Intent(parent, Game.class);
         intent.putExtra(Game.EXTRA_HOST, computer.activeAddress.address);
         intent.putExtra(Game.EXTRA_PORT, computer.activeAddress.port);
+        putAddress(intent, Game.EXTRA_MANUAL_HOST, Game.EXTRA_MANUAL_PORT, computer.manualAddress);
+        putAddress(intent, Game.EXTRA_LOCAL_HOST, Game.EXTRA_LOCAL_PORT, computer.localAddress);
+        putAddress(intent, Game.EXTRA_REMOTE_HOST, Game.EXTRA_REMOTE_PORT, computer.remoteAddress);
+        putAddress(intent, Game.EXTRA_IPV6_HOST, Game.EXTRA_IPV6_PORT, computer.ipv6Address);
         intent.putExtra(Game.EXTRA_HTTPS_PORT, computer.httpsPort);
         intent.putExtra(Game.EXTRA_APP_NAME, app.getAppName());
         intent.putExtra(Game.EXTRA_APP_ID, app.getAppId());

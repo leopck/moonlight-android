@@ -8,6 +8,35 @@ import java.security.cert.X509Certificate;
 import javax.crypto.SecretKey;
 
 public class ConnectionContext {
+    public ConnectionContext() {}
+
+    public ConnectionContext(ConnectionContext other) {
+        serverAddress = other.serverAddress;
+        httpsPort = other.httpsPort;
+        isNvidiaServerSoftware = other.isNvidiaServerSoftware;
+        serverCert = other.serverCert;
+        preferHttps = other.preferHttps;
+        streamConfig = other.streamConfig;
+        connListener = other.connListener;
+        riKey = other.riKey;
+        riKeyId = other.riKeyId;
+        serverAppVersion = other.serverAppVersion;
+        serverGfeVersion = other.serverGfeVersion;
+        serverCodecModeSupport = other.serverCodecModeSupport;
+        rtspSessionUrl = other.rtspSessionUrl;
+        displayName = other.displayName;
+        pinnedDisplay = other.pinnedDisplay;
+        displayFallbackAllowed = other.displayFallbackAllowed;
+        pairingLost = other.pairingLost;
+        sessionEnded = other.sessionEnded;
+        negotiatedWidth = other.negotiatedWidth;
+        negotiatedHeight = other.negotiatedHeight;
+        negotiatedHdr = other.negotiatedHdr;
+        negotiatedRemoteStreaming = other.negotiatedRemoteStreaming;
+        negotiatedPacketSize = other.negotiatedPacketSize;
+        videoCapabilities = other.videoCapabilities;
+    }
+
     public ComputerDetails.AddressTuple serverAddress;
     public int httpsPort;
     public boolean isNvidiaServerSoftware;
@@ -31,6 +60,7 @@ public class ConnectionContext {
     public DisplayInfo pinnedDisplay;
     public boolean displayFallbackAllowed;
     public boolean pairingLost;
+    public boolean sessionEnded;
     
     public int negotiatedWidth, negotiatedHeight;
     public boolean negotiatedHdr;

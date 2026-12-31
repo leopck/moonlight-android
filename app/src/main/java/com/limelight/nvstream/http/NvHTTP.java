@@ -61,6 +61,7 @@ import com.limelight.nvstream.ConnectionContext;
 import com.limelight.nvstream.http.PairingManager.PairState;
 import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.productivity.ProductivityXml;
+import com.limelight.productivity.SessionStartPolicy;
 
 import okhttp3.ConnectionPool;
 import okhttp3.Handshake;
@@ -103,6 +104,17 @@ public class NvHTTP {
     private X509KeyManager keyManager;
     private X509Certificate serverCert;
     private boolean preferHttps;
+    private final java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+    private volatile okhttp3.Call activeCall;
+
+    /** Cancels the current request, including a blocking response-body read. */
+    public void cancel() {
+        cancelled.set(true);
+        okhttp3.Call call = activeCall;
+        if (call != null) {
+            call.cancel();
+        }
+    }
 
     private static class ServerInfoResponse {
         final String xml;
@@ -805,7 +817,13 @@ public class NvHTTP {
             requestBuilder.get();
         }
         Request request = requestBuilder.build();
-        Response response = performAndroidTlsHack(client).newCall(request).execute();
+        okhttp3.Call call = performAndroidTlsHack(client).newCall(request);
+        activeCall = call;
+        if (cancelled.get()) {
+            call.cancel();
+            throw new IOException("Connection attempt cancelled");
+        }
+        Response response = call.execute();
 
         ResponseBody body = response.body();
         
@@ -1296,8 +1314,10 @@ public class NvHTTP {
                 .addQueryParameter("additionalStates", "1")
                 .addQueryParameter("sops", enableSops ? "1" : "0")
                 .addQueryParameter("rikey", bytesToHex(context.riKey.getEncoded()))
-                .addQueryParameter("rikeyid", Integer.toString(context.riKeyId))
-                .addQueryParameter("display", context.displayName);
+                .addQueryParameter("rikeyid", Integer.toString(context.riKeyId));
+        if (new SessionStartPolicy().shouldIncludeDisplay(context.isNvidiaServerSoftware)) {
+            launchUrlBuilder.addQueryParameter("display", context.displayName);
+        }
         if (enableHdr) {
             launchUrlBuilder
                     .addQueryParameter("hdrMode", "1")
@@ -1330,10 +1350,6 @@ public class NvHTTP {
             // sessionUrl0 will be missing for older GFE versions
             context.rtspSessionUrl = getXmlString(xmlStr, "sessionUrl0", false);
             context.pinnedDisplay = ProductivityXml.parsePinnedDisplay(xmlStr);
-            if (context.pinnedDisplay == null) {
-                context.connListener.displayTransientMessage(
-                        "This host does not support monitor selection or multi-monitor mouse coordinates");
-            }
             return true;
         }
         else {

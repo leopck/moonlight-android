@@ -25,6 +25,13 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Clipboard format selection
+        run: |
+          common=app/src/main/jni/moonlight-core/moonlight-common-c/src
+          cc -std=c11 -g -fsanitize=address,undefined -Wall -Wextra -Werror \
+            -Iapp/src/main/jni/moonlight-core "-I$common" \
+            app/src/test/native/ClipboardDeliveryTest.c "$common/ClipboardSnapshot.c" -o /tmp/clipboard-delivery-test
+          /tmp/clipboard-delivery-test
       - name: Fake paired host protocol
         run: python3 scripts/e2e/fake_host.py --self-test
       - name: Build, JVM tests and lint
@@ -72,6 +79,4 @@ jobs:
         if: always()
         with:
           name: seconddesk-e2e-evidence
-          path: |
-            ${{ runner.temp }}/seconddesk-e2e/artifacts/
-            ${{ runner.temp }}/seconddesk-e2e/sunshine.log
+          path: ${{ runner.temp }}/seconddesk-e2e/artifacts/

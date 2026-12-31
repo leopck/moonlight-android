@@ -8,6 +8,7 @@
 
 #include <Limelight.h>
 #include <ClipboardSnapshot.h>
+#include "ClipboardDelivery.h"
 
 #include <opus_multistream.h>
 #include <android/log.h>
@@ -43,6 +44,7 @@ static jmethodID BridgeClRumbleTriggersMethod;
 static jmethodID BridgeClSetMotionEventStateMethod;
 static jmethodID BridgeClSetControllerLEDMethod;
 static jmethodID BridgeClipboardSnapshotMethod;
+static jmethodID BridgeHostChangedMethod;
 static jbyteArray DecodedFrameBuffer;
 static jshortArray DecodedAudioBuffer;
 
@@ -156,6 +158,16 @@ Java_com_limelight_nvstream_jni_MoonBridge_init(JNIEnv *env, jclass clazz) {
     BridgeClSetMotionEventStateMethod = (*env)->GetStaticMethodID(env, clazz, "bridgeClSetMotionEventState", "(SBS)V");
     BridgeClSetControllerLEDMethod = (*env)->GetStaticMethodID(env, clazz, "bridgeClSetControllerLED", "(SBBB)V");
     BridgeClipboardSnapshotMethod = (*env)->GetStaticMethodID(env, clazz, "bridgeClipboardSnapshot", "(Ljava/lang/String;[BLjava/lang/String;)V");
+    BridgeHostChangedMethod = (*env)->GetStaticMethodID(env, clazz, "bridgeHostClipboardChanged", "()V");
+}
+
+static void NotifyHostClipboardChanged(void) {
+    JNIEnv* env = GetThreadEnv();
+    if (env == NULL || (*env)->ExceptionCheck(env)) {
+        return;
+    }
+    (*env)->CallStaticVoidMethod(env, GlobalBridgeClass, BridgeHostChangedMethod);
+    HandleNativeThreadException(env);
 }
 
 static void DeliverClipboardSnapshot(JNIEnv* env, const void* data, size_t length) {
@@ -169,6 +181,7 @@ static void DeliverClipboardSnapshot(JNIEnv* env, const void* data, size_t lengt
     jbyteArray image = NULL;
     jstring mimeType = NULL;
     const LI_CLIP_ITEM* selectedImage = NULL;
+    uint8_t bmpHeader[LI_CLIP_BMP_HEADER_BYTES];
 
     for (int i = 0; i < itemCount; i++) {
         const LI_CLIP_ITEM* item = &items[i];
@@ -185,14 +198,9 @@ static void DeliverClipboardSnapshot(JNIEnv* env, const void* data, size_t lengt
                 goto cleanup;
             }
         }
-        else if (item->kind == LI_CLIP_PNG) {
-            selectedImage = item;
-        }
-        else if (selectedImage == NULL &&
-                 (item->kind == LI_CLIP_JPEG || item->kind == LI_CLIP_JFIF || item->kind == LI_CLIP_DIB)) {
-            selectedImage = item;
-        }
     }
+
+    selectedImage = ProductivitySelectClipboardImage(items, itemCount, bmpHeader);
 
     if (selectedImage != NULL) {
         size_t prefix = selectedImage->kind == LI_CLIP_DIB ? LI_CLIP_BMP_HEADER_BYTES : 0;
@@ -201,11 +209,7 @@ static void DeliverClipboardSnapshot(JNIEnv* env, const void* data, size_t lengt
             goto cleanup;
         }
         if (prefix != 0) {
-            uint8_t header[LI_CLIP_BMP_HEADER_BYTES];
-            if (LiClipboardBmpHeader(selectedImage->data, selectedImage->size, header) != 0) {
-                goto cleanup;
-            }
-            (*env)->SetByteArrayRegion(env, image, 0, LI_CLIP_BMP_HEADER_BYTES, (jbyte*)header);
+            (*env)->SetByteArrayRegion(env, image, 0, LI_CLIP_BMP_HEADER_BYTES, (jbyte*)bmpHeader);
         }
         (*env)->SetByteArrayRegion(env, image, (jsize)prefix, (jsize)selectedImage->size,
                                    (const jbyte*)selectedImage->data);
@@ -239,6 +243,7 @@ cleanup:
 }
 
 void BridgeClClipboardBufferReceived(uint32_t format, const void* data, size_t length) {
+    NotifyHostClipboardChanged();
     if (format != LI_CLIPBOARD_FORMAT_SNAPSHOT) {
         return;
     }
@@ -250,6 +255,7 @@ void BridgeClClipboardBufferReceived(uint32_t format, const void* data, size_t l
 }
 
 void BridgeClClipboardReceived(uint32_t format, uint64_t totalBytes, int fd) {
+    NotifyHostClipboardChanged();
     void* data = NULL;
     size_t offset = 0;
 

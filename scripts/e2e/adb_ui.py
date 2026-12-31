@@ -1,108 +1,124 @@
 #!/usr/bin/env python3
-"""Drive the production SecondDesk activities through adb; no app test hooks."""
+"""Uses the SecondDesk app through adb the way a person does: it reads the
+screen, taps buttons and types. The app has no test hooks."""
 
-import argparse
+import os
 import re
+import ssl
 import subprocess
-import tempfile
+import sys
 import time
+import urllib.request
 import xml.etree.ElementTree as ET
 
 PACKAGE = "io.github.leopck.seconddesk.debug"
+ARTIFACTS = os.environ.get("ARTIFACTS", ".")
+HOST = "10.0.2.2"  # The build machine, seen from the emulator.
+API = "https://127.0.0.1:47990/api/pin"
 
 
-def adb(*args, check=True):
-    return subprocess.check_output(["adb"] + list(args)) if check else subprocess.call(["adb"] + list(args))
+def adb(*args):
+    return subprocess.run(("adb",) + args, check=True, stdout=subprocess.PIPE).stdout
 
 
-def dump():
-    with tempfile.NamedTemporaryFile(suffix=".xml") as output:
-        path = "/sdcard/window.xml"
-        subprocess.check_output(["adb", "shell", "uiautomator", "dump", path],
-                                stderr=subprocess.DEVNULL)
-        subprocess.check_output(["adb", "pull", path, output.name], stdout=subprocess.DEVNULL)
-        return ET.parse(output.name).getroot()
+def screenshot(name):
+    with open(os.path.join(ARTIFACTS, name + ".png"), "wb") as output:
+        output.write(adb("exec-out", "screencap", "-p"))
 
 
-def center(node):
-    values = [int(value) for value in re.findall(r"\d+", node.attrib["bounds"])]
-    return str((values[0] + values[2]) // 2), str((values[1] + values[3]) // 2)
+def nodes():
+    """All elements on the screen, or none while it is still changing."""
+    done = subprocess.run(["adb", "exec-out", "uiautomator", "dump", "/dev/tty"],
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+    start, end = done.find(b"<?xml"), done.rfind(b"</hierarchy>")
+    if start < 0 or end < 0:
+        return []
+    return list(ET.fromstring(done[start:end + len(b"</hierarchy>")]).iter("node"))
 
 
-def nodes_with_text(text):
-    root = dump()
-    return [node for node in root.iter("node")
-            if text.lower() in node.attrib.get("text", "").lower()]
-
-
-def click_text(text, long_press=False, timeout=45):
+def find(wanted, timeout=60):
     deadline = time.time() + timeout
-    while time.time() < deadline:
-        matches = nodes_with_text(text)
+    while True:
+        matches = [node for node in nodes() if wanted(node)]
         if matches:
-            x, y = center(matches[-1])
-            if long_press:
-                adb("shell", "input", "swipe", x, y, x, y, "1000")
-            else:
-                adb("shell", "input", "tap", x, y)
-            return
+            return matches[0]
+        if time.time() > deadline:
+            raise RuntimeError("Not on the screen in time")
         time.sleep(1)
-    raise RuntimeError("Text not found: " + text)
 
 
-def launch(component):
-    adb("shell", "am", "start", "-W", "-n", PACKAGE + "/" + component)
+def text(value):
+    def matches(node):
+        shown = node.get("text", "") + "\n" + node.get("content-desc", "")
+        return value.lower() in shown.lower()
+    return matches
 
 
-def add_and_pair(host, api, username, password):
-    launch("com.limelight/.preferences.AddComputerManually")
-    root = dump()
-    matches = [node for node in root.iter("node")
-               if node.attrib.get("class") == "android.widget.EditText"]
-    if not matches:
-        click_text("Tailscale name")
-        matches = nodes_with_text("Tailscale name")
-    x, y = center(matches[0])
-    adb("shell", "input", "tap", x, y)
-    adb("shell", "input", "text", host)
-    click_text("OK")
-    time.sleep(12)
-    launch("com.limelight/.PcView")
-    click_text("fixture", long_press=True, timeout=60)
-    click_text("Pair with PC")
-    deadline = time.time() + 30
-    pin = None
-    while time.time() < deadline and pin is None:
-        root = dump()
-        for node in root.iter("node"):
-            match = re.search(r"\b(\d{4})\b", node.attrib.get("text", ""))
-            if match:
-                pin = match.group(1)
-                break
-        if pin is None:
-            time.sleep(1)
-    if pin is None:
-        raise RuntimeError("Pairing PIN was not displayed")
-    subprocess.check_call(["curl", "-fsSk", "-u", username + ":" + password,
-                           "-H", "Content-Type: application/json", "-X", "POST", api + "/api/pin",
-                           "--data", '{"pin":"%s","name":"seconddesk-e2e"}' % pin])
-    time.sleep(10)
-    launch("com.limelight/.PcView")
-    click_text("fixture", timeout=60)
-    click_text("Desktop", timeout=60)
-    time.sleep(20)
+def tap(node, hold=False):
+    x1, y1, x2, y2 = (int(v) for v in re.findall(r"-?\d+", node.get("bounds")))
+    x, y = str((x1 + x2) // 2), str((y1 + y2) // 2)
+    if hold:
+        adb("shell", "input", "swipe", x, y, x, y, "1200")
+    else:
+        adb("shell", "input", "tap", x, y)
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["add-pair-stream"])
-    parser.add_argument("--host", default="10.0.2.2")
-    parser.add_argument("--api", default="https://127.0.0.1:47990")
-    parser.add_argument("--username", default="e2e")
-    parser.add_argument("--password", default="e2e-only-password")
-    args = parser.parse_args()
-    add_and_pair(args.host, args.api, args.username, args.password)
+def step(message):
+    print("step: " + message, flush=True)
+
+
+def open_app():
+    adb("shell", "am", "start", "-W", "-n", PACKAGE + "/com.limelight.PcView")
+
+
+def approve(pin):
+    context = ssl.create_default_context()
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    request = urllib.request.Request(
+        API, data=('{"pin":"%s","name":"e2e"}' % pin).encode(),
+        headers={"Content-Type": "application/json", "Authorization": "Basic " + os.environ["SUNSHINE_AUTH"]})
+    with urllib.request.urlopen(request, context=context, timeout=60) as response:
+        print("host answered: " + response.read().decode())
+
+
+def pair_and_stream():
+    step("add the computer")
+    open_app()
+    time.sleep(3)
+    screenshot("01-computers")
+    adb("shell", "am", "start", "-W", "-n", PACKAGE + "/com.limelight.preferences.AddComputerManually")
+    tap(find(lambda node: node.get("class") == "android.widget.EditText"))
+    adb("shell", "input", "text", HOST)
+    screenshot("02-add")
+    adb("shell", "input", "keyevent", "KEYCODE_ENTER")
+    time.sleep(8)
+
+    step("pair with the PIN")
+    open_app()
+    tap(find(text("fixture")), hold=True)
+    screenshot("03-menu")
+    tap(find(text("Pair with PC")))
+    pin_node = find(lambda node: re.search(r"PIN[^0-9]*\d{4}", node.get("text", ""), re.S))
+    screenshot("04-pin")
+    approve(re.search(r"PIN[^0-9]*(\d{4})", pin_node.get("text"), re.S).group(1))
+
+    step("open the desktop")
+    try:
+        desktop = find(text("Desktop"), timeout=20)
+    except RuntimeError:
+        tap(find(text("fixture")))
+        desktop = find(text("Desktop"))
+    screenshot("05-apps")
+    tap(desktop)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        pair_and_stream()
+    except Exception:
+        screenshot("failed")
+        for shown in nodes():
+            if shown.get("text") or shown.get("content-desc"):
+                print("on screen: %r %r" % (shown.get("text"), shown.get("content-desc")), file=sys.stderr)
+        raise

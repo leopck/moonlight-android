@@ -37,7 +37,7 @@ public final class QualityPolicy {
                 return new Values(nativeWidth, nativeHeight, 60,
                         Math.max(gameBitrateKbps, 30_000), false);
             case MOBILE:
-                int width = Math.min(Math.max(gameWidth, 1280), 1920);
+                int width = gameWidth >= 1920 ? 1920 : 1280;
                 int height = width == 1920 ? 1080 : 720;
                 return new Values(width, height, Math.max(30, Math.min(gameFps, 60)), 8_000, true);
             case GAME:

@@ -25,6 +25,17 @@ public class ReconnectPolicyTest {
     }
 
     @Test
+    public void foregroundRestartGetsFreshWindowAndBackoff() {
+        policy.begin(1_000);
+        assertEquals(-1, policy.nextDelay(122_001));
+        policy.begin(500_000);
+        assertEquals(1_000, policy.nextDelay(501_000));
+        assertEquals(2_000, policy.nextDelay(502_000));
+        assertTrue(policy.canAttempt(620_000));
+        assertFalse(policy.canAttempt(620_001));
+    }
+
+    @Test
     public void userHostAndPairingEndingsNeverRetry() {
         assertFalse(policy.shouldRetry(-1, true, false));
         assertFalse(policy.shouldRetry(0, false, false));

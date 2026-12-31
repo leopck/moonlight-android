@@ -177,8 +177,6 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     private boolean monitorSwitching;
     private boolean monitorRollback;
     private String monitorPreviousDisplay;
-    private int recoveryAttempt;
-    private long recoveryStarted;
     private int recoveryGeneration;
     private View reconnectOverlay;
     private android.widget.TextView reconnectText;
@@ -219,6 +217,14 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     public static final String EXTRA_APP_HDR = "HDR";
     public static final String EXTRA_SERVER_CERT = "ServerCert";
     public static final String EXTRA_PREFER_HTTPS = "PreferHttps";
+    public static final String EXTRA_MANUAL_HOST = "ManualHost";
+    public static final String EXTRA_MANUAL_PORT = "ManualPort";
+    public static final String EXTRA_LOCAL_HOST = "LocalHost";
+    public static final String EXTRA_LOCAL_PORT = "LocalPort";
+    public static final String EXTRA_REMOTE_HOST = "RemoteHost";
+    public static final String EXTRA_REMOTE_PORT = "RemotePort";
+    public static final String EXTRA_IPV6_HOST = "Ipv6Host";
+    public static final String EXTRA_IPV6_PORT = "Ipv6Port";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -548,6 +554,10 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 httpsPort, uniqueId, config,
                 PlatformBinding.getCryptoProvider(this), serverCert, preferHttps);
         String monitorKey = gameIntentMonitorKey(host);
+        conn.setKnownAddresses(readAddress(EXTRA_MANUAL_HOST, EXTRA_MANUAL_PORT),
+                readAddress(EXTRA_LOCAL_HOST, EXTRA_LOCAL_PORT),
+                readAddress(EXTRA_REMOTE_HOST, EXTRA_REMOTE_PORT),
+                readAddress(EXTRA_IPV6_HOST, EXTRA_IPV6_PORT));
         conn.setInitialDisplayName(getSharedPreferences("ProductivityMonitors", 0)
                 .getString(monitorKey, ""));
         controllerHandler = new ControllerHandler(this, conn, this, prefConfig);
@@ -623,6 +633,12 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         streamView.getHolder().addCallback(this);
     }
 
+    private ComputerDetails.AddressTuple readAddress(String hostKey, String portKey) {
+        String address = getIntent().getStringExtra(hostKey);
+        int port = getIntent().getIntExtra(portKey, 0);
+        return address == null ? null : new ComputerDetails.AddressTuple(address, port);
+    }
+
     private int getNativeWidth() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             Display.Mode mode = UiHelper.getDisplay(this).getMode();
@@ -664,25 +680,57 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         viewTreeObserver.addOnGlobalLayoutListener(keyboardLayoutListener);
     }
 
+    private Network defaultNetwork;
+    private boolean streamUsesVpn;
+    private final com.limelight.productivity.NetworkTransitionPolicy networkTransitionPolicy =
+            new com.limelight.productivity.NetworkTransitionPolicy();
+
+    private static boolean isVpnNetwork(ConnectivityManager manager, Network network) {
+        if (network == null) {
+            return false;
+        }
+        android.net.NetworkCapabilities capabilities = manager.getNetworkCapabilities(network);
+        return capabilities != null && (capabilities.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) ||
+                !capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_VPN));
+    }
+
     private void installNetworkCallback() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
             return;
         }
-        ConnectivityManager manager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+        final ConnectivityManager manager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+        defaultNetwork = manager.getActiveNetwork();
+        streamUsesVpn = isVpnNetwork(manager, defaultNetwork);
         networkCallback = new ConnectivityManager.NetworkCallback() {
             @Override
+            public void onAvailable(Network available) {
+                Network previous = defaultNetwork;
+                defaultNetwork = available;
+                boolean changed = previous != null && !previous.equals(available);
+                if (networkTransitionPolicy.shouldRecover(changed, streamUsesVpn, isVpnNetwork(manager, available))) {
+                    requestNetworkRecovery();
+                }
+            }
+
+            @Override
             public void onLost(Network network) {
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (connected && !recovering && !monitorSwitching && !userDisconnected && !isFinishing()) {
-                            beginRecovery();
-                        }
-                    }
-                });
+                if (!streamUsesVpn && !isVpnNetwork(manager, defaultNetwork)) {
+                    requestNetworkRecovery();
+                }
             }
         };
         manager.registerDefaultNetworkCallback(networkCallback);
+    }
+
+    private void requestNetworkRecovery() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (connected && !recovering && !monitorSwitching && !userDisconnected && !isFinishing()) {
+                    beginRecovery();
+                }
+            }
+        });
     }
 
     private void setPreferredOrientationForCurrentDisplay() {
@@ -1252,6 +1300,13 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     }
 
     @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && clipboardController != null) {
+            clipboardController.onFocusGained();
+        }
+    }
+
     protected void onPause() {
         releaseAllModifiers();
         if (isFinishing()) {
@@ -1284,8 +1339,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             pausedInBackground = true;
             if (!recovering && !monitorSwitching) {
                 recovering = true;
-                recoveryStarted = SystemClock.elapsedRealtime();
-                recoveryAttempt = 1;
+                reconnectPolicy.begin(SystemClock.elapsedRealtime());
             }
             releaseAllModifiers();
             UiHelper.notifyStreamEnded(this);
@@ -2508,8 +2562,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             return;
         }
         recovering = true;
-        recoveryStarted = SystemClock.elapsedRealtime();
-        recoveryAttempt = 1;
+        reconnectPolicy.begin(SystemClock.elapsedRealtime());
         releaseAllModifiers();
         reconnectText.setText(R.string.reconnecting);
         reconnectOverlay.setVisibility(View.VISIBLE);
@@ -2521,9 +2574,20 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         super.onRestart();
         if (pausedInBackground) {
             pausedInBackground = false;
-            if (recoveryPendingSurface && streamView.getHolder().getSurface().isValid() &&
-                    !stoppingForRestart && !userDisconnected) {
-                startPendingRestart();
+            if (!userDisconnected && !isFinishing()) {
+                recovering = true;
+                reconnectPolicy.begin(SystemClock.elapsedRealtime());
+                recoveryHandler.removeCallbacksAndMessages(null);
+                reconnectText.setText(monitorSwitching ? "Switching monitor" : getString(R.string.reconnecting));
+                reconnectOverlay.setVisibility(View.VISIBLE);
+                if (!stoppingForRestart) {
+                    if (recoveryPendingSurface && streamView.getHolder().getSurface().isValid()) {
+                        startPendingRestart();
+                    }
+                    else if (!connecting && !connected) {
+                        startStoppedRestart(conn.getDisplayName(), true);
+                    }
+                }
             }
         }
     }
@@ -2580,14 +2644,21 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             return;
         }
         final long now = SystemClock.elapsedRealtime();
-        if (!reconnectPolicy.canAttempt(recoveryStarted, now)) {
+        if (conn.wasSessionEnded()) {
+            recovering = false;
+            reconnectOverlay.setVisibility(View.GONE);
+            Dialog.displayDialog(this, getString(R.string.conn_error_title),
+                    "The session on the PC has ended", true);
+            return;
+        }
+        if (!reconnectPolicy.canAttempt(now)) {
             recovering = false;
             reconnectOverlay.setVisibility(View.GONE);
             Dialog.displayDialog(this, getString(R.string.conn_terminated_title),
                     "Could not reconnect within two minutes", true);
             return;
         }
-        long delay = reconnectPolicy.delayBeforeAttempt(recoveryAttempt++);
+        long delay = reconnectPolicy.nextDelay(now);
         final int generation = recoveryGeneration;
         recoveryHandler.postDelayed(new Runnable() {
             @Override
@@ -2595,7 +2666,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 if (generation != recoveryGeneration || !recovering || userDisconnected) {
                     return;
                 }
-                if (!reconnectPolicy.canAttempt(recoveryStarted, SystemClock.elapsedRealtime())) {
+                if (!reconnectPolicy.canAttempt(SystemClock.elapsedRealtime())) {
                     recovering = false;
                     reconnectOverlay.setVisibility(View.GONE);
                     Dialog.displayDialog(Game.this, getString(R.string.conn_terminated_title),
@@ -2638,7 +2709,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         streamView.setAlpha(1f);
         reconnectOverlay.setVisibility(View.GONE);
         Dialog.displayDialog(this, getString(R.string.conn_error_title),
-                "Neither the selected monitor nor the previous monitor could be opened", false);
+                "Neither the selected monitor nor the previous monitor could be opened", true);
     }
 
     @Override
@@ -3120,8 +3191,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             if ((connected || connecting) && !stoppingForRestart && !userDisconnected) {
                 if (!recovering && !monitorSwitching) {
                     recovering = true;
-                    recoveryStarted = SystemClock.elapsedRealtime();
-                    recoveryAttempt = 1;
+                    reconnectPolicy.begin(SystemClock.elapsedRealtime());
                     reconnectText.setText(R.string.reconnecting);
                     reconnectOverlay.setVisibility(View.VISIBLE);
                 }

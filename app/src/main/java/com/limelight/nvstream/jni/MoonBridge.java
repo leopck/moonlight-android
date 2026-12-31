@@ -216,6 +216,7 @@ public class MoonBridge {
     private static ClipboardListener clipboardListener;
 
     public interface ClipboardListener {
+        void hostClipboardChanged();
         void clipboardReceived(String text, byte[] image, String mimeType);
     }
 
@@ -366,6 +367,13 @@ public class MoonBridge {
     public static void bridgeClStageFailed(int stage, int errorCode) {
         if (connectionListener != null) {
             connectionListener.stageFailed(getStageName(stage), getPortFlagsFromStage(stage), errorCode);
+        }
+    }
+
+    public static void bridgeHostClipboardChanged() {
+        ClipboardListener listener = clipboardListener;
+        if (listener != null) {
+            listener.hostClipboardChanged();
         }
     }
 
