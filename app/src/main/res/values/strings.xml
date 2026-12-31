@@ -95,7 +95,7 @@
 
     <!-- General strings -->
     <string name="ip_hint">PC name or address</string>
-    <string name="away_message">You seem to be away from home. Turn on Tailscale and try again</string>
+    <string name="away_message">If you are away from home, turn on Tailscale and try again.</string>
     <string name="open_tailscale">Open Tailscale</string>
     <string name="title_away_help">Use away from home</string>
     <string name="summary_away_help">Set up the home server and Tailscale in four steps</string>
